@@ -1,0 +1,477 @@
+use chrono::Local;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::db::{with_transaction, write_audit_log};
+use crate::error::{AppError, AppResult};
+use crate::security::auth::require_auth;
+use crate::state::AppState;
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Warehouse {
+    pub id: i64,
+    pub code: String,
+    pub name: String,
+    pub location: String,
+    pub capacity_tons: f64,
+    pub is_active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertWarehouseRequest {
+    pub id: Option<i64>,
+    pub code: String,
+    pub name: String,
+    pub location: String,
+    pub capacity_tons: f64,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WarehouseStockRow {
+    pub warehouse_id: i64,
+    pub warehouse_name: String,
+    pub product_id: Option<i64>,
+    pub product_name: String,
+    pub product_category: String,
+    pub total_kg: f64,
+    pub total_tons: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StockMovement {
+    pub id: i64,
+    pub warehouse_id: i64,
+    pub warehouse_name_snapshot: String,
+    pub product_id: Option<i64>,
+    pub product_name_snapshot: String,
+    pub product_category_snapshot: String,
+    pub movement_type: String,
+    pub quantity_kg: f64,
+    pub reference_no: String,
+    pub note: String,
+    pub created_by: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdjustStockRequest {
+    pub warehouse_id: i64,
+    pub product_id: Option<i64>,
+    pub product_name: String,
+    pub product_category: String,
+    pub quantity_kg: f64, // positive = add, negative = subtract
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransferStockRequest {
+    pub from_warehouse_id: i64,
+    pub to_warehouse_id: i64,
+    pub product_id: Option<i64>,
+    pub product_name: String,
+    pub product_category: String,
+    pub quantity_kg: f64, // must be > 0
+    pub note: String,
+}
+
+pub fn record_stock_movement(
+    conn: &Connection,
+    warehouse_id: i64,
+    warehouse_name: &str,
+    product_id: Option<i64>,
+    product_name: &str,
+    product_category: &str,
+    movement_type: &str,
+    quantity_kg: f64,
+    reference_no: &str,
+    note: &str,
+    created_by: &str,
+) -> AppResult<()> {
+    let now = Local::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO stock_movements (
+            warehouse_id, warehouse_name_snapshot, product_id, product_name_snapshot, product_category_snapshot,
+            movement_type, quantity_kg, reference_no, note, created_by, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            warehouse_id,
+            warehouse_name,
+            product_id,
+            product_name,
+            product_category,
+            movement_type,
+            quantity_kg,
+            reference_no,
+            note,
+            created_by,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+fn get_warehouse_name(conn: &Connection, id: i64) -> AppResult<String> {
+    conn.query_row(
+        "SELECT name FROM warehouses WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )
+    .map_err(|_| AppError::NotFound(format!("ไม่พบโกดังรหัส {id}")))
+}
+
+#[tauri::command]
+pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<Vec<Warehouse>> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    require_auth(&session)?;
+
+    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let sql = if active_only {
+        "SELECT id, code, name, location, capacity_tons, is_active, created_at
+         FROM warehouses WHERE is_active = 1 ORDER BY code ASC"
+    } else {
+        "SELECT id, code, name, location, capacity_tons, is_active, created_at
+         FROM warehouses ORDER BY is_active DESC, code ASC"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let list = stmt
+        .query_map([], |r| {
+            Ok(Warehouse {
+                id: r.get(0)?,
+                code: r.get(1)?,
+                name: r.get(2)?,
+                location: r.get(3)?,
+                capacity_tons: r.get(4)?,
+                is_active: r.get::<_, i64>(5)? != 0,
+                created_at: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> AppResult<Warehouse> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    let user = require_auth(&session)?;
+
+    let code = req.code.trim().to_uppercase();
+    let name = req.name.trim().to_string();
+    if code.is_empty() || name.is_empty() {
+        return Err(AppError::Validation("กรุณากรอกรหัสและชื่อโกดัง".into()));
+    }
+
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let now = Local::now().to_rfc3339();
+
+    with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_WAREHOUSE", &user.username, |tx| {
+        let id = if let Some(existing_id) = req.id {
+            tx.execute(
+                "UPDATE warehouses SET code = ?1, name = ?2, location = ?3, capacity_tons = ?4, is_active = ?5 WHERE id = ?6",
+                params![
+                    code,
+                    name,
+                    req.location.trim(),
+                    req.capacity_tons.max(0.0),
+                    if req.is_active { 1 } else { 0 },
+                    existing_id
+                ],
+            )?;
+            write_audit_log(tx, &user, "UPDATE_WAREHOUSE", "warehouse", &existing_id.to_string(), None, Some(name.clone()))?;
+            existing_id
+        } else {
+            tx.execute(
+                "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    code,
+                    name,
+                    req.location.trim(),
+                    req.capacity_tons.max(0.0),
+                    if req.is_active { 1 } else { 0 },
+                    now
+                ],
+            )
+            .map_err(|e| {
+                if e.to_string().contains("UNIQUE") {
+                    AppError::Validation("รหัสโกดังนี้ซ้ำกับที่มีอยู่แล้ว".into())
+                } else {
+                    AppError::Database(e)
+                }
+            })?;
+            let new_id = tx.last_insert_rowid();
+            write_audit_log(tx, &user, "CREATE_WAREHOUSE", "warehouse", &new_id.to_string(), None, Some(name.clone()))?;
+            new_id
+        };
+
+        let wh = tx.query_row(
+            "SELECT id, code, name, location, capacity_tons, is_active, created_at FROM warehouses WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok(Warehouse {
+                    id: r.get(0)?,
+                    code: r.get(1)?,
+                    name: r.get(2)?,
+                    location: r.get(3)?,
+                    capacity_tons: r.get(4)?,
+                    is_active: r.get::<_, i64>(5)? != 0,
+                    created_at: r.get(6)?,
+                })
+            },
+        )?;
+        Ok(wh)
+    })
+}
+
+#[tauri::command]
+pub fn get_warehouse_stock_summary(
+    state: State<AppState>,
+    warehouse_id: Option<i64>,
+) -> AppResult<Vec<WarehouseStockRow>> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    require_auth(&session)?;
+
+    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let sql = if warehouse_id.is_some() {
+        "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
+                MAX(m.product_id), m.product_name_snapshot, MAX(m.product_category_snapshot),
+                ROUND(SUM(m.quantity_kg), 2) AS total_kg
+         FROM stock_movements m
+         LEFT JOIN warehouses w ON w.id = m.warehouse_id
+         WHERE m.warehouse_id = ?1
+         GROUP BY m.warehouse_id, m.product_name_snapshot
+         HAVING ABS(SUM(m.quantity_kg)) > 0.001
+         ORDER BY m.warehouse_id ASC, total_kg DESC"
+    } else {
+        "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
+                MAX(m.product_id), m.product_name_snapshot, MAX(m.product_category_snapshot),
+                ROUND(SUM(m.quantity_kg), 2) AS total_kg
+         FROM stock_movements m
+         LEFT JOIN warehouses w ON w.id = m.warehouse_id
+         GROUP BY m.warehouse_id, m.product_name_snapshot
+         HAVING ABS(SUM(m.quantity_kg)) > 0.001
+         ORDER BY m.warehouse_id ASC, total_kg DESC"
+    };
+
+    let mut stmt = conn.prepare(sql)?;
+    let map_row = |r: &rusqlite::Row| -> rusqlite::Result<WarehouseStockRow> {
+        let total_kg: f64 = r.get(5)?;
+        Ok(WarehouseStockRow {
+            warehouse_id: r.get(0)?,
+            warehouse_name: r.get(1)?,
+            product_id: r.get(2)?,
+            product_name: r.get(3)?,
+            product_category: r.get(4)?,
+            total_kg,
+            total_tons: (total_kg / 1000.0 * 1000.0).round() / 1000.0,
+        })
+    };
+
+    let rows = if let Some(wh_id) = warehouse_id {
+        stmt.query_map(params![wh_id], map_row)?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        stmt.query_map([], map_row)?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn list_stock_movements(
+    state: State<AppState>,
+    warehouse_id: Option<i64>,
+    limit: Option<i64>,
+) -> AppResult<Vec<StockMovement>> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    require_auth(&session)?;
+
+    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let lim = limit.unwrap_or(300).clamp(1, 2000);
+    let map_row = |r: &rusqlite::Row| -> rusqlite::Result<StockMovement> {
+        Ok(StockMovement {
+            id: r.get(0)?,
+            warehouse_id: r.get(1)?,
+            warehouse_name_snapshot: r.get(2)?,
+            product_id: r.get(3)?,
+            product_name_snapshot: r.get(4)?,
+            product_category_snapshot: r.get(5)?,
+            movement_type: r.get(6)?,
+            quantity_kg: r.get(7)?,
+            reference_no: r.get(8)?,
+            note: r.get(9)?,
+            created_by: r.get(10)?,
+            created_at: r.get(11)?,
+        })
+    };
+
+    let rows = if let Some(wh_id) = warehouse_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, warehouse_id, warehouse_name_snapshot, product_id, product_name_snapshot,
+                    product_category_snapshot, movement_type, quantity_kg, reference_no, note, created_by, created_at
+             FROM stock_movements WHERE warehouse_id = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let res = stmt.query_map(params![wh_id, lim], map_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        res
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, warehouse_id, warehouse_name_snapshot, product_id, product_name_snapshot,
+                    product_category_snapshot, movement_type, quantity_kg, reference_no, note, created_by, created_at
+             FROM stock_movements ORDER BY id DESC LIMIT ?1",
+        )?;
+        let res = stmt.query_map(params![lim], map_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        res
+    };
+
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResult<()> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    let user = require_auth(&session)?;
+
+    if req.quantity_kg.abs() < 0.01 {
+        return Err(AppError::Validation("จำนวนน้ำหนักที่ปรับต้องไม่เป็น 0".into()));
+    }
+    if req.product_name.trim().is_empty() {
+        return Err(AppError::Validation("กรุณาเลือกสินค้า".into()));
+    }
+
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    with_transaction(&mut conn, &state.paths.logs_dir, "ADJUST_STOCK", &user.username, |tx| {
+        let wh_name = get_warehouse_name(tx, req.warehouse_id)?;
+        let ref_no = format!("ADJ-{}", Local::now().format("%Y%m%d%H%M%S"));
+
+        record_stock_movement(
+            tx,
+            req.warehouse_id,
+            &wh_name,
+            req.product_id,
+            req.product_name.trim(),
+            req.product_category.trim(),
+            "adjust",
+            req.quantity_kg,
+            &ref_no,
+            req.note.trim(),
+            &user.full_name,
+        )?;
+
+        write_audit_log(
+            tx,
+            &user,
+            "ADJUST_STOCK",
+            "warehouse",
+            &req.warehouse_id.to_string(),
+            None,
+            Some(format!("{} {} kg ({})", req.product_name, req.quantity_kg, req.note)),
+        )?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppResult<()> {
+    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+    let user = require_auth(&session)?;
+
+    if req.from_warehouse_id == req.to_warehouse_id {
+        return Err(AppError::Validation("โกดังต้นทางและปลายทางต้องไม่ซ้ำกัน".into()));
+    }
+    if req.quantity_kg <= 0.0 {
+        return Err(AppError::Validation("น้ำหนักที่โอนย้ายต้องมากกว่า 0 กก.".into()));
+    }
+    if req.product_name.trim().is_empty() {
+        return Err(AppError::Validation("กรุณาเลือกสินค้า".into()));
+    }
+
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    with_transaction(&mut conn, &state.paths.logs_dir, "TRANSFER_STOCK", &user.username, |tx| {
+        let from_name = get_warehouse_name(tx, req.from_warehouse_id)?;
+        let to_name = get_warehouse_name(tx, req.to_warehouse_id)?;
+        let ref_no = format!("TRF-{}", Local::now().format("%Y%m%d%H%M%S"));
+
+        record_stock_movement(
+            tx,
+            req.from_warehouse_id,
+            &from_name,
+            req.product_id,
+            req.product_name.trim(),
+            req.product_category.trim(),
+            "transfer_out",
+            -req.quantity_kg,
+            &ref_no,
+            &format!("โอนไป {to_name}: {}", req.note.trim()),
+            &user.full_name,
+        )?;
+
+        record_stock_movement(
+            tx,
+            req.to_warehouse_id,
+            &to_name,
+            req.product_id,
+            req.product_name.trim(),
+            req.product_category.trim(),
+            "transfer_in",
+            req.quantity_kg,
+            &ref_no,
+            &format!("รับโอนจาก {from_name}: {}", req.note.trim()),
+            &user.full_name,
+        )?;
+
+        write_audit_log(
+            tx,
+            &user,
+            "TRANSFER_STOCK",
+            "warehouse",
+            &ref_no,
+            None,
+            Some(format!("{} {} kg: {} -> {}", req.product_name, req.quantity_kg, from_name, to_name)),
+        )?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{open_connection, AppPaths};
+    use std::env;
+    use std::fs;
+
+    #[test]
+    fn test_warehouse_stock_ledger_math() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_wh_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+             VALUES ('WH01', 'โกดัง 1', '', 500, 1, '2026-01-01')",
+            [],
+        )
+        .unwrap();
+
+        record_stock_movement(&conn, 1, "โกดัง 1", None, "ข้าวเปลือกหอมมะลิ 105", "paddy", "in", 10000.0, "BUY-1", "", "admin").unwrap();
+        record_stock_movement(&conn, 1, "โกดัง 1", None, "ข้าวเปลือกหอมมะลิ 105", "paddy", "out", -2500.0, "SELL-1", "", "admin").unwrap();
+
+        let sum: f64 = conn
+            .query_row(
+                "SELECT SUM(quantity_kg) FROM stock_movements WHERE warehouse_id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sum, 7500.0);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+}

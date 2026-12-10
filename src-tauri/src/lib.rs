@@ -1,0 +1,87 @@
+pub mod commands;
+pub mod db;
+pub mod domain;
+pub mod error;
+pub mod security;
+pub mod state;
+
+use tauri::Manager;
+
+use crate::commands::{
+    auth_cmd, master_cmd, report_cmd, setup_cmd, system_cmd, ticket_cmd, warehouse_cmd,
+};
+use crate::db::{ensure_daily_backup, open_connection, AppPaths};
+use crate::state::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let base_dir = app
+                .path()
+                .app_local_data_dir()
+                .expect("Failed to resolve OS app_local_data_dir");
+            let paths = AppPaths::initialize(base_dir)
+                .expect("Failed to initialize application data directories");
+            let conn = open_connection(&paths.db_path)
+                .expect("Failed to open SQLite database");
+
+            let bg_db_path = paths.db_path.clone();
+            let bg_backups_dir = paths.backups_dir.clone();
+            std::thread::spawn(move || {
+                if let Ok(bg_conn) = open_connection(&bg_db_path) {
+                    let _ = ensure_daily_backup(&bg_conn, &bg_backups_dir);
+                }
+            });
+
+            app.manage(AppState::new(conn, paths));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            setup_cmd::get_setup_status,
+            setup_cmd::complete_initial_setup,
+            auth_cmd::login,
+            auth_cmd::logout,
+            auth_cmd::get_current_user,
+            auth_cmd::change_password,
+            auth_cmd::list_users,
+            auth_cmd::create_user,
+            auth_cmd::update_user_status,
+            auth_cmd::reset_user_password,
+            master_cmd::list_companies,
+            master_cmd::upsert_company,
+            master_cmd::list_products,
+            master_cmd::upsert_product,
+            warehouse_cmd::list_warehouses,
+            warehouse_cmd::upsert_warehouse,
+            warehouse_cmd::get_warehouse_stock_summary,
+            warehouse_cmd::list_stock_movements,
+            warehouse_cmd::adjust_stock,
+            warehouse_cmd::transfer_stock,
+            ticket_cmd::save_pending_ticket,
+            ticket_cmd::complete_ticket,
+            ticket_cmd::list_pending_tickets,
+            ticket_cmd::list_tickets,
+            ticket_cmd::get_ticket,
+            ticket_cmd::find_pending_by_code,
+            ticket_cmd::find_completed_by_code,
+            ticket_cmd::mark_ticket_paid,
+            ticket_cmd::void_ticket,
+            report_cmd::get_dashboard_summary,
+            report_cmd::get_report_summary,
+            system_cmd::get_settings,
+            system_cmd::update_settings,
+            system_cmd::list_audit_logs,
+            system_cmd::list_error_logs,
+            system_cmd::create_backup,
+            system_cmd::list_backups,
+            system_cmd::restore_backup,
+            system_cmd::read_scale_status,
+            system_cmd::save_export_file,
+            system_cmd::open_file_in_os,
+            system_cmd::reset_system,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running The Rice application");
+}

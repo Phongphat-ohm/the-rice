@@ -1,0 +1,218 @@
+export type UserRole = "admin" | "operator";
+export type TransactionType = "buy" | "sell";
+export type TicketStatus = "pending_out" | "completed" | "voided";
+export type WeightDeductMode = "percent" | "kg";
+export type PriceUnit = "kg" | "ton";
+export type MoneyDeductMode = "flat" | "per_ton";
+export type RoundingMode = "two_decimals" | "whole_baht";
+export type PaperSize = "a5_landscape" | "a4_half_duplicate" | "a4_full";
+export type QueueSlipWidth = "58mm" | "80mm";
+
+export interface SetupStatus {
+  is_initialized: boolean;
+}
+
+export interface SessionUser {
+  id: number;
+  username: string;
+  full_name: string;
+  role: UserRole;
+  must_change_password: boolean;
+}
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+}
+
+export interface Company {
+  id: number;
+  code: string;
+  name: string;
+  phone: string;
+  address: string;
+  tax_id: string;
+  company_type: "supplier" | "buyer" | "both";
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Product {
+  id: number;
+  code: string;
+  name: string;
+  category: "paddy" | "milled_rice" | "broken_rice" | "bran" | "husk" | "other";
+  default_price: number;
+  default_price_unit: PriceUnit;
+  default_warehouse_id: number | null;
+  default_warehouse_name: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Warehouse {
+  id: number;
+  code: string;
+  name: string;
+  location: string;
+  capacity_tons: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface WarehouseStockRow {
+  warehouse_id: number;
+  warehouse_name: string;
+  product_id: number | null;
+  product_name: string;
+  product_category: string;
+  total_kg: number;
+  total_tons: number;
+}
+
+export interface StockMovement {
+  id: number;
+  warehouse_id: number;
+  warehouse_name_snapshot: string;
+  product_id: number | null;
+  product_name_snapshot: string;
+  product_category_snapshot: string;
+  movement_type: "in" | "out" | "adjust" | "transfer_in" | "transfer_out" | "void_reversal";
+  quantity_kg: number;
+  reference_no: string;
+  note: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface WeighTicket {
+  id: number;
+  ticket_no: string;
+  queue_code: string;
+  transaction_type: TransactionType;
+  status: TicketStatus;
+  license_plate: string;
+  company_id: number | null;
+  company_code: string;
+  company_name_snapshot: string;
+  product_id: number | null;
+  product_code: string;
+  product_name_snapshot: string;
+  product_category_snapshot: string;
+  warehouse_id: number | null;
+  warehouse_name_snapshot: string;
+  time_in: string;
+  time_out: string | null;
+  weight_deduct_value: number;
+  weight_deduct_mode: WeightDeductMode;
+  unit_price: number;
+  price_unit: PriceUnit;
+  money_deduct_value: number;
+  money_deduct_mode: MoneyDeductMode;
+  weight_in: number;
+  weight_out: number;
+  net_weight: number;
+  weight_deduct_amount: number;
+  remaining_weight: number;
+  gross_amount: number;
+  money_deduct_amount: number;
+  net_amount: number;
+  remarks: string;
+  payment_status: "unpaid" | "paid";
+  payment_method: "" | "cash" | "transfer" | "cheque";
+  payment_reference: string;
+  paid_at: string | null;
+  paid_by: string | null;
+  void_reason: string | null;
+  voided_by: string | null;
+  voided_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardSummary {
+  today_date: string;
+  today_buy_count: number;
+  today_buy_weight: number;
+  today_buy_amount: number;
+  today_sell_count: number;
+  today_sell_weight: number;
+  today_sell_amount: number;
+  pending_trucks_count: number;
+}
+
+export interface GroupSummaryRow {
+  label: string;
+  transaction_type: TransactionType;
+  ticket_count: number;
+  total_net_weight: number;
+  total_remaining_weight: number;
+  total_gross_amount: number;
+  total_money_deduct: number;
+  total_net_amount: number;
+}
+
+export interface ReportSummary {
+  buy_count: number;
+  buy_remaining_weight: number;
+  buy_net_amount: number;
+  sell_count: number;
+  sell_remaining_weight: number;
+  sell_net_amount: number;
+  by_product: GroupSummaryRow[];
+  by_company: GroupSummaryRow[];
+  by_day: GroupSummaryRow[];
+}
+
+export interface AppSettings {
+  mill_name: string;
+  mill_address: string;
+  mill_phone: string;
+  mill_tax_id: string;
+  buy_prefix: string;
+  sell_prefix: string;
+  rounding_mode: RoundingMode;
+  default_paper_size: PaperSize;
+  queue_slip_width: QueueSlipWidth;
+  auto_open_queue_slip: boolean;
+  sig_weigher_name: string;
+  sig_payer_name: string;
+  sig_receiver_name: string;
+  allow_manual_signer_edit: boolean;
+  data_dir: string;
+  backups_dir: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  user_id: number;
+  username: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  before_json: string | null;
+  after_json: string | null;
+  created_at: string;
+}
+
+export interface ErrorLogEntry {
+  id: number;
+  operation: string;
+  username: string;
+  error_message: string;
+  context: string;
+  created_at: string;
+}
+
+export interface BackupFileInfo {
+  filename: string;
+  full_path: string;
+  size_bytes: number;
+  modified_at: string;
+}

@@ -1,0 +1,186 @@
+import type { TDocumentDefinitions } from "pdfmake/interfaces";
+import type { AppSettings, QueueSlipWidth, WeighTicket } from "../types/models";
+import { formatThaiDateTime, formatWeight } from "./format";
+
+let pdfMakeReady: Promise<any> | null = null;
+
+async function getPdfMake() {
+  if (!pdfMakeReady) {
+    pdfMakeReady = (async () => {
+      const [pdfMakeMod, { THAI_PDF_VFS }] = await Promise.all([
+        import("pdfmake/build/pdfmake"),
+        import("./thaiPdfFonts"),
+      ]);
+      const pdfMake: any = (pdfMakeMod as any).default ?? pdfMakeMod;
+      if (typeof pdfMake.addVirtualFileSystem === "function") {
+        pdfMake.addVirtualFileSystem(THAI_PDF_VFS);
+      } else {
+        pdfMake.vfs = THAI_PDF_VFS;
+      }
+      pdfMake.fonts = {
+        ThaiFont: {
+          normal: "ThaiRegular.ttf",
+          bold: "ThaiBold.ttf",
+          italics: "ThaiRegular.ttf",
+          bolditalics: "ThaiBold.ttf",
+        },
+      };
+      return pdfMake;
+    })();
+  }
+  return pdfMakeReady;
+}
+
+export async function generateQueueSlipPdfBytes(
+  ticket: WeighTicket,
+  settings: AppSettings,
+  widthMode: QueueSlipWidth
+): Promise<Uint8Array> {
+  const pdfMake = await getPdfMake();
+
+  // Exact thermal paper dimensions in PDF points (1 mm = 2.83465 pt)
+  const is58 = widthMode === "58mm";
+  const pageWidth = is58 ? 164.41 : 226.77;
+  const pageHeight = is58 ? 310 : 340;
+  const margin = is58 ? 8 : 12;
+  const fs = is58 ? 8 : 9.5;
+  const qrSize = is58 ? 72 : 96;
+
+  const isBuy = ticket.transaction_type === "buy";
+  const queueLabel = ticket.queue_code || ticket.ticket_no;
+
+  const docDefinition: TDocumentDefinitions = {
+    pageSize: { width: pageWidth, height: pageHeight },
+    pageMargins: [margin, margin, margin, margin],
+    defaultStyle: {
+      font: "ThaiFont",
+      fontSize: fs,
+      color: "#111111",
+    },
+    content: [
+      {
+        text: settings.mill_name,
+        alignment: "center",
+        bold: true,
+        fontSize: is58 ? 9.5 : 11,
+      },
+      {
+        text: isBuy ? "บัตรคิวรถชั่งเข้า (รับซื้อ)" : "บัตรคิวรถชั่งเข้า (ขายออก)",
+        alignment: "center",
+        fontSize: fs,
+        margin: [0, 1, 0, 4],
+      },
+      {
+        canvas: [
+          {
+            type: "line",
+            x1: 0,
+            y1: 0,
+            x2: pageWidth - margin * 2,
+            y2: 0,
+            lineWidth: 1,
+            dash: { length: 3 },
+          },
+        ],
+        margin: [0, 0, 0, 5],
+      },
+      {
+        text: queueLabel,
+        alignment: "center",
+        bold: true,
+        fontSize: is58 ? 22 : 28,
+        margin: [0, 2, 0, 4],
+      },
+      {
+        qr: queueLabel,
+        fit: qrSize,
+        alignment: "center",
+        margin: [0, 2, 0, 6],
+      },
+      {
+        table: {
+          widths: ["auto", "*"],
+          body: [
+            [
+              { text: "เลขที่:", bold: true },
+              { text: ticket.ticket_no, alignment: "right" },
+            ],
+            [
+              { text: "ทะเบียน:", bold: true },
+              { text: ticket.license_plate, alignment: "right", bold: true },
+            ],
+            [
+              { text: "บริษัท:", bold: true },
+              {
+                text: ticket.company_code
+                  ? `${ticket.company_code} - ${ticket.company_name_snapshot}`
+                  : ticket.company_name_snapshot,
+                alignment: "right",
+              },
+            ],
+            [
+              { text: "สินค้า:", bold: true },
+              {
+                text: ticket.product_code
+                  ? `${ticket.product_code} - ${ticket.product_name_snapshot}`
+                  : ticket.product_name_snapshot,
+                alignment: "right",
+              },
+            ],
+            [
+              { text: "โกดัง:", bold: true },
+              { text: ticket.warehouse_name_snapshot || "-", alignment: "right" },
+            ],
+            [
+              { text: "เวลาเข้า:", bold: true },
+              { text: formatThaiDateTime(ticket.time_in), alignment: "right" },
+            ],
+            [
+              { text: "นน.เข้า:", bold: true },
+              {
+                text: `${formatWeight(ticket.weight_in)} กก.`,
+                alignment: "right",
+                bold: true,
+                fontSize: fs + 1,
+              },
+            ],
+          ],
+        },
+        layout: "noBorders",
+      },
+      {
+        canvas: [
+          {
+            type: "line",
+            x1: 0,
+            y1: 0,
+            x2: pageWidth - margin * 2,
+            y2: 0,
+            lineWidth: 1,
+            dash: { length: 3 },
+          },
+        ],
+        margin: [0, 6, 0, 4],
+      },
+      {
+        text: "กรุณานำบัตรคิวนี้มายื่นเมื่อชั่งรถออก",
+        alignment: "center",
+        fontSize: fs - 1,
+        color: "#444444",
+      },
+    ],
+  };
+
+  const pdfDoc = pdfMake.createPdf(docDefinition);
+  if (typeof pdfDoc.getBuffer === "function") {
+    const maybePromise = pdfDoc.getBuffer();
+    if (maybePromise && typeof maybePromise.then === "function") {
+      return new Uint8Array(await maybePromise);
+    }
+    return await new Promise<Uint8Array>((resolve) => {
+      pdfDoc.getBuffer((buf: Uint8Array) => resolve(new Uint8Array(buf)));
+    });
+  }
+  const blob: Blob = await pdfDoc.getBlob();
+  return new Uint8Array(await blob.arrayBuffer());
+}

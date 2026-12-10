@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea {
+    font-family: "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  .font-mono-num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d6d3d1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a29e;
+}
+
+.therice-swal-popup {
+  font-family: "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif !important;
+  border-radius: 1.25rem !important;
+  border: 1px solid #e7e5e4 !important;
+  background: #ffffff !important;
+  color: #1c1917 !important;
+  box-shadow: 0 25px 50px -12px rgba(28, 25, 23, 0.2) !important;
+}
+
+.therice-swal-title {
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  color: #1c1917 !important;
+}
+
+.therice-swal-html {
+  font-size: 0.9rem !important;
+  color: #57534e !important;
+}
+
+.therice-swal-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 0.75rem !important;
+  margin-top: 1.5rem !important;
+  padding: 0 0.5rem !important;
+}
+
+.therice-swal-confirm,
+.therice-swal-danger,
+.therice-swal-cancel {
+  min-width: 112px !important;
+  border-radius: 0.75rem !important;
+  padding: 0.625rem 1.35rem !important;
+  font-weight: 600 !important;
+  font-size: 0.875rem !important;
+  cursor: pointer !important;
+  transition: background-color 0.15s ease, transform 0.1s ease !important;
+}
+
+.therice-swal-confirm {
+  background-color: #b45309 !important;
+  color: #ffffff !important;
+}
+.therice-swal-confirm:hover {
+  background-color: #92400e !important;
+}
+
+.therice-swal-danger {
+  background-color: #dc2626 !important;
+  color: #ffffff !important;
+}
+.therice-swal-danger:hover {
+  background-color: #b91c1c !important;
+}
+
+.therice-swal-cancel {
+  background-color: #f5f5f4 !important;
+  color: #44403c !important;
+  border: 1px solid #d6d3d1 !important;
+}
+.therice-swal-cancel:hover {
+  background-color: #e7e5e4 !important;
+}
+
+@keyframes rubber-stamp-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.8) rotate(-24deg);
+    filter: blur(2px);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.92) rotate(-12deg);
+    filter: blur(0);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(1.04) rotate(-15deg);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1) rotate(-14deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-14deg);
+  }
+}
+
+@keyframes stamp-shockwave {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+.animate-rubber-stamp {
+  animation: rubber-stamp-slam 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-stamp-ring {
+  animation: stamp-shockwave 0.7s ease-out 0.28s forwards;
+}

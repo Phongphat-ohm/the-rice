@@ -1,0 +1,432 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Banknote,
+  BarChart3,
+  CalendarDays,
+  ChevronDown,
+  Database,
+  Layers,
+  LayoutDashboard,
+  LogOut,
+  Scale,
+  Settings,
+  SlidersHorizontal,
+  Warehouse,
+} from "lucide-react";
+import { api } from "./lib/api";
+import { swal } from "./lib/swal";
+import type { AppSettings, SessionUser, WeighTicket } from "./types/models";
+import { TitleBar } from "./components/TitleBar";
+import { AppLogo } from "./components/AppLogo";
+import { PageLoader } from "./components/Loading";
+import { LoginPage } from "./pages/LoginPage";
+import { SetupWizardPage } from "./pages/SetupWizardPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { TradePage } from "./pages/TradePage";
+import { PaymentsPage } from "./pages/PaymentsPage";
+import { MasterDataPage } from "./pages/MasterDataPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { PdfReceiptModal } from "./components/PdfReceiptModal";
+
+const WarehousePage = lazy(() =>
+  import("./pages/WarehousePage").then((m) => ({ default: m.WarehousePage }))
+);
+const ReportsPage = lazy(() =>
+  import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
+);
+
+export function App() {
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [isInitialized, setIsInitialized] = useState(true);
+  const [booting, setBooting] = useState(true);
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [pdfModal, setPdfModal] = useState<{
+    ticket: WeighTicket;
+    justPaid: boolean;
+  } | null>(null);
+  const [paymentRefresh, setPaymentRefresh] = useState(0);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    trade: true,
+    inventory: true,
+    system: true,
+  });
+
+  const toggleGroup = (key: string) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  // Global Alt+1..8 quick page navigation shortcuts
+  useEffect(() => {
+    if (!user || !isInitialized) return;
+    const tabMap: Record<string, string> = {
+      "1": "dashboard",
+      "2": "buy",
+      "3": "sell",
+      "4": "payments",
+      "5": "warehouse",
+      "6": "reports",
+      "7": "master",
+      "8": "settings",
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && tabMap[e.key]) {
+        e.preventDefault();
+        setActiveTab(tabMap[e.key]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [user, isInitialized]);
+
+  useEffect(() => {
+    void getCurrentWindow().show().catch(() => {});
+
+    const boot = async () => {
+      try {
+        const status = await api.getSetupStatus();
+        setIsInitialized(status.is_initialized);
+        if (status.is_initialized) {
+          const [u, s] = await Promise.all([api.getCurrentUser(), api.getSettings()]);
+          setUser(u);
+          setSettings(s);
+        }
+      } catch (err) {
+        void swal.toastError(String(err));
+      } finally {
+        setBooting(false);
+      }
+    };
+    void boot();
+  }, []);
+
+  const handleSetupCompleted = async (u: SessionUser) => {
+    const s = await api.getSettings();
+    setIsInitialized(true);
+    setUser(u);
+    setSettings(s);
+    setActiveTab("dashboard");
+  };
+
+  const handleFactoryReset = () => {
+    setUser(null);
+    setSettings(null);
+    setPdfModal(null);
+    setIsInitialized(false);
+  };
+
+  const handleLogin = async (u: SessionUser) => {
+    setUser(u);
+    const s = await api.getSettings();
+    setSettings(s);
+    setActiveTab("dashboard");
+  };
+
+  const handleLogout = async () => {
+    const ok = await swal.confirm({
+      title: "ออกจากระบบ?",
+      text: "คุณต้องการออกจากระบบใช่หรือไม่",
+      confirmText: "ออกจากระบบ",
+    });
+    if (!ok) return;
+    await api.logout();
+    setUser(null);
+    setPdfModal(null);
+    void swal.toastInfo("ออกจากระบบเรียบร้อยแล้ว");
+  };
+
+  if (booting) {
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-br from-[#f7f6f3] to-[#efeae0]">
+        <TitleBar />
+        <div className="flex flex-1 flex-col items-center justify-center gap-2.5">
+          <AppLogo size={64} className="drop-shadow-md" />
+          <div className="text-xl font-bold tracking-tight text-stone-900">
+            The Rice
+          </div>
+          <div className="inline-flex items-center gap-2 text-[13px] text-stone-600">
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-stone-300 border-t-amber-700 animate-spin motion-reduce:animate-none"
+            />
+            <span>กำลังเชื่อมต่อฐานข้อมูลโรงสีข้าว...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isInitialized) {
+    return <SetupWizardPage onSetupCompleted={(u) => void handleSetupCompleted(u)} />;
+  }
+
+  if (!user || !settings) {
+    return <LoginPage onLoginSuccess={(u) => void handleLogin(u)} />;
+  }
+
+  const navGroups = [
+    {
+      key: "trade",
+      label: "งานชั่งและซื้อขาย",
+      icon: Scale,
+      items: [
+        { id: "buy", label: "รับซื้อเข้า (BUY)", icon: ArrowDownLeft, dot: "bg-emerald-500" },
+        { id: "sell", label: "ขายออก (SELL)", icon: ArrowUpRight, dot: "bg-blue-500" },
+        { id: "payments", label: "การเงิน (จ่าย/รับเงิน)", icon: Banknote, dot: "bg-amber-500" },
+      ],
+    },
+    {
+      key: "inventory",
+      label: "คลังสินค้าและรายงาน",
+      icon: Layers,
+      items: [
+        { id: "warehouse", label: "คลังสินค้า / โกดัง", icon: Warehouse },
+        { id: "reports", label: "รายงานกราฟ & Excel", icon: BarChart3 },
+      ],
+    },
+    {
+      key: "system",
+      label: "จัดการข้อมูลและระบบ",
+      icon: SlidersHorizontal,
+      items: [
+        { id: "master", label: "สินค้าและบริษัท", icon: Database },
+        { id: "settings", label: "ตั้งค่า & ความปลอดภัย", icon: Settings },
+      ],
+    },
+  ];
+
+  const todayThaiLabel = new Intl.DateTimeFormat("th-TH", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date());
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#f7f6f3] text-stone-900">
+      <TitleBar millName={settings.mill_name} user={user} />
+
+      <div className="flex flex-1 overflow-hidden">
+        <aside className="flex w-64 shrink-0 flex-col border-r border-stone-200/90 bg-[#efede8]/75">
+          <div className="border-b border-stone-200/80 p-3.5">
+            <div className="rounded-2xl border border-stone-200/90 bg-white/95 p-3 shadow-2xs">
+              <div className="flex items-center gap-2.5">
+                <AppLogo size={36} className="drop-shadow-xs" />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-stone-900 truncate">
+                    The Rice
+                  </div>
+                  <div className="text-[11px] text-stone-500 truncate">
+                    {settings.mill_name}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between border-t border-stone-100 pt-2 text-[11px] text-stone-600">
+                <span className="inline-flex items-center gap-1">
+                  <CalendarDays className="h-3 w-3 text-amber-700" />
+                  {todayThaiLabel}
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  พร้อมใช้งาน
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <nav className="flex-1 space-y-2 p-3 overflow-y-auto">
+            <button
+              onClick={() => setActiveTab("dashboard")}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                activeTab === "dashboard"
+                  ? "bg-amber-700 text-white shadow-xs"
+                  : "text-stone-700 hover:bg-stone-200/70 hover:text-stone-900"
+              }`}
+            >
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              ภาพรวมวันนี้
+            </button>
+
+            <div className="my-1 border-t border-stone-200/80" />
+
+            {navGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const isOpen = openGroups[group.key] ?? true;
+              const hasActiveChild = group.items.some((i) => i.id === activeTab);
+
+              return (
+                <div key={group.key} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      hasActiveChild && !isOpen
+                        ? "bg-amber-100/80 text-amber-900"
+                        : "text-stone-600 hover:bg-stone-200/60 hover:text-stone-900"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <GroupIcon className="h-3.5 w-3.5 text-amber-700" />
+                      {group.label}
+                      {hasActiveChild && !isOpen && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 text-stone-400 transition-transform duration-200 ${
+                        isOpen ? "rotate-0" : "-rotate-90"
+                      }`}
+                    />
+                  </button>
+
+                  <div
+                    className={`grid transition-all duration-200 ease-out ${
+                      isOpen
+                        ? "grid-rows-[1fr] opacity-100"
+                        : "grid-rows-[0fr] opacity-0"
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="ml-4 space-y-0.5 border-l-2 border-stone-300/70 pl-2.5 py-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = activeTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => setActiveTab(item.id)}
+                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-[13px] font-semibold transition cursor-pointer ${
+                                active
+                                  ? "bg-amber-700 text-white shadow-xs"
+                                  : "text-stone-700 hover:bg-stone-200/70 hover:text-stone-900"
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 truncate">
+                                <Icon className="h-4 w-4 shrink-0" />
+                                <span className="truncate">{item.label}</span>
+                              </span>
+                              {"dot" in item && item.dot && !active && (
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${item.dot}`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+
+          <div className="border-t border-stone-200/90 p-3">
+            <div className="mb-2.5 rounded-xl bg-white/80 border border-stone-200/80 px-3 py-2">
+              <div className="text-xs font-bold text-stone-900 truncate">{user.full_name}</div>
+              <div className="text-[11px] font-medium text-amber-700">
+                {user.role === "admin" ? "ผู้ดูแลระบบ (Admin)" : "พนักงานชั่ง (Operator)"}
+              </div>
+            </div>
+            <button
+              onClick={() => void handleLogout()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300/90 bg-white py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer transition"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              ออกจากระบบ
+            </button>
+            <div className="mt-2 text-center text-[10px] text-stone-500 font-mono-num">
+              Alt+1–8 เปลี่ยนหน้า • F2 ชั่งเข้า • F11 เต็มจอ
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex-1 overflow-y-auto p-6">
+          {user.must_change_password && activeTab !== "settings" && (
+            <div className="mb-5 flex items-center justify-between rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                <span>
+                  คุณกำลังใช้งานรหัสผ่านเริ่มต้น เพื่อความปลอดภัยกรุณาเปลี่ยนรหัสผ่านใหม่
+                </span>
+              </div>
+              <button
+                onClick={() => setActiveTab("settings")}
+                className="rounded-xl bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 cursor-pointer"
+              >
+                เปลี่ยนรหัสผ่านตอนนี้
+              </button>
+            </div>
+          )}
+
+          {activeTab === "dashboard" && (
+            <DashboardPage
+              onNavigate={setActiveTab}
+              onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
+            />
+          )}
+          {activeTab === "buy" && (
+            <TradePage
+              transactionType="buy"
+              user={user}
+              settings={settings}
+              onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
+            />
+          )}
+          {activeTab === "sell" && (
+            <TradePage
+              transactionType="sell"
+              user={user}
+              settings={settings}
+              onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
+            />
+          )}
+          {activeTab === "payments" && (
+            <PaymentsPage
+              refreshSignal={paymentRefresh}
+              onOpenPdf={(t, justPaid = false) => setPdfModal({ ticket: t, justPaid })}
+            />
+          )}
+          {activeTab === "warehouse" && (
+            <Suspense fallback={<PageLoader label="กำลังโหลดข้อมูลคลังสินค้าและกราฟ..." />}>
+              <WarehousePage />
+            </Suspense>
+          )}
+          {activeTab === "reports" && (
+            <Suspense fallback={<PageLoader label="กำลังโหลดรายงานและกราฟ..." />}>
+              <ReportsPage />
+            </Suspense>
+          )}
+          {activeTab === "master" && <MasterDataPage />}
+          {activeTab === "settings" && (
+            <SettingsPage
+              user={user}
+              settings={settings}
+              onSettingsUpdated={setSettings}
+              onUserUpdated={setUser}
+              onFactoryReset={handleFactoryReset}
+            />
+          )}
+        </main>
+      </div>
+
+      {pdfModal && (
+        <PdfReceiptModal
+          ticket={pdfModal.ticket}
+          settings={settings}
+          justPaid={pdfModal.justPaid}
+          onTicketUpdated={(updated) => {
+            setPdfModal({ ticket: updated, justPaid: true });
+            setPaymentRefresh((n) => n + 1);
+          }}
+          onClose={() => setPdfModal(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;
