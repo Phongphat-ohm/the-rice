@@ -12,6 +12,7 @@ import type {
   MillingBatch,
   PermissionDef,
   Product,
+  PublicBranding,
   ReportSummary,
   RoleInfo,
   SessionUser,
@@ -196,6 +197,7 @@ export const api = {
     status?: string | null;
     search?: string | null;
     limit?: number | null;
+    offset?: number | null;
   }) => invoke<WeighTicket[]>("list_tickets", { filter }),
   getTicket: (ticket_id: number) =>
     invoke<WeighTicket>("get_ticket", { ticketId: ticket_id }),
@@ -211,8 +213,12 @@ export const api = {
     payment_method: "cash" | "transfer" | "cheque";
     payment_reference: string;
   }) => invoke<WeighTicket>("mark_ticket_paid", { req }),
-  voidTicket: (ticket_id: number, reason: string) =>
-    invoke<WeighTicket>("void_ticket", { ticketId: ticket_id, reason }),
+  voidTicket: (ticket_id: number, reason: string, confirm_paid_void = false) =>
+    invoke<WeighTicket>("void_ticket", {
+      ticketId: ticket_id,
+      reason,
+      confirmPaidVoid: confirm_paid_void,
+    }),
 
   getDashboardSummary: () => invoke<DashboardSummary>("get_dashboard_summary"),
   getReportSummary: (filter: {
@@ -221,6 +227,7 @@ export const api = {
     transaction_type?: string | null;
   }) => invoke<ReportSummary>("get_report_summary", { filter }),
 
+  getPublicBranding: () => invoke<PublicBranding>("get_public_branding"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   updateSettings: (req: Omit<AppSettings, "data_dir" | "backups_dir">) =>
     invoke<AppSettings>("update_settings", { req }),

@@ -1,9 +1,8 @@
 use chrono::Local;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 use crate::db::migrations::run_migrations;
@@ -13,81 +12,44 @@ use crate::db::{
 use crate::domain::scale::ScaleReading;
 use crate::error::{AppError, AppResult};
 use crate::security::auth::{require_auth, verify_password};
-use crate::security::rbac::{require_any_permission, require_permission};
+use crate::security::rbac::{require_any_permission, require_permission, resolve_user_access};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AppSettings {
-    pub mill_name: String,
-    pub mill_address: String,
-    pub mill_phone: String,
-    pub mill_tax_id: String,
-    pub buy_prefix: String,
-    pub sell_prefix: String,
-    pub rounding_mode: String,
-    pub default_paper_size: String,
-    pub queue_slip_width: String,
-    pub auto_open_queue_slip: bool,
-    pub sig_weigher_name: String,
-    pub sig_payer_name: String,
-    pub sig_receiver_name: String,
-    pub allow_manual_signer_edit: bool,
-    pub data_dir: String,
-    pub backups_dir: String,
-}
+pub use the_rice_core::models::{
+    AppSettings, AuditLogEntry, BackupFileInfo, ErrorLogEntry, PublicBranding,
+    UpdateSettingsRequest,
+};
 
-#[derive(Debug, Deserialize)]
-pub struct UpdateSettingsRequest {
-    pub mill_name: String,
-    pub mill_address: String,
-    pub mill_phone: String,
-    pub mill_tax_id: String,
-    pub buy_prefix: String,
-    pub sell_prefix: String,
-    pub rounding_mode: String,
-    pub default_paper_size: String,
-    pub queue_slip_width: String,
-    pub auto_open_queue_slip: bool,
-    pub sig_weigher_name: String,
-    pub sig_payer_name: String,
-    pub sig_receiver_name: String,
-    pub allow_manual_signer_edit: bool,
-}
+#[tauri::command]
+pub fn get_public_branding(state: State<AppState>) -> AppResult<PublicBranding> {
+    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let mill_name = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'mill_name'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "โรงสีข้าว เดอะไรซ์".into());
 
-#[derive(Debug, Serialize)]
-pub struct AuditLogEntry {
-    pub id: i64,
-    pub user_id: i64,
-    pub username: String,
-    pub action: String,
-    pub entity_type: String,
-    pub entity_id: String,
-    pub before_json: Option<String>,
-    pub after_json: Option<String>,
-    pub created_at: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ErrorLogEntry {
-    pub id: i64,
-    pub operation: String,
-    pub username: String,
-    pub error_message: String,
-    pub context: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct BackupFileInfo {
-    pub filename: String,
-    pub full_path: String,
-    pub size_bytes: u64,
-    pub modified_at: String,
+    Ok(PublicBranding { mill_name })
 }
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppResult<AppSettings> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        let user = require_auth(&session)?;
+        let access = resolve_user_access(&conn, user.id)?;
+        if !access.is_active {
+            return Err(AppError::Unauthorized);
+        }
+        if access.must_change_password {
+            return Err(AppError::PasswordChangeRequired);
+        }
+    }
     let mut stmt = conn.prepare("SELECT key, value FROM app_settings")?;
     let map: HashMap<String, String> = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -390,33 +352,76 @@ pub fn save_export_file(
     Ok(dest.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub fn open_file_in_os(state: State<AppState>, path: String) -> AppResult<()> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
-    let target = PathBuf::from(&path);
+pub(crate) fn validate_export_open_path(exports_dir: &Path, raw_path: &str) -> AppResult<PathBuf> {
+    let target = PathBuf::from(raw_path);
     if !target.exists() {
         return Err(AppError::NotFound("ไม่พบไฟล์ที่ต้องการเปิด".into()));
     }
-    let ext = target
+    let canonical_exports = fs::canonicalize(exports_dir)?;
+    let canonical_target = fs::canonicalize(&target)?;
+    if !canonical_target.starts_with(&canonical_exports) {
+        return Err(AppError::Forbidden(
+            "ไม่อนุญาตให้เปิดไฟล์นอกโฟลเดอร์ส่งออกข้อมูล".into(),
+        ));
+    }
+    if !canonical_target.is_file() {
+        return Err(AppError::Validation("เส้นทางที่เลือกไม่ใช่ไฟล์".into()));
+    }
+    let ext = canonical_target
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
     if ext != "pdf" && ext != "xlsx" && ext != "csv" {
-        return Err(AppError::Validation("อนุญาตให้เปิดเฉพาะไฟล์ .pdf, .xlsx หรือ .csv เท่านั้น".into()));
+        return Err(AppError::Validation(
+            "อนุญาตให้เปิดเฉพาะไฟล์ .pdf, .xlsx หรือ .csv เท่านั้น".into(),
+        ));
     }
+    Ok(canonical_target)
+}
+
+#[tauri::command]
+pub fn open_file_in_os(state: State<AppState>, path: String) -> AppResult<()> {
+    {
+        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        let user = require_auth(&session)?;
+        let access = resolve_user_access(&conn, user.id)?;
+        if !access.is_active {
+            return Err(AppError::Unauthorized);
+        }
+        if access.must_change_password {
+            return Err(AppError::PasswordChangeRequired);
+        }
+    }
+
+    let canonical_target = validate_export_open_path(&state.paths.exports_dir, &path)?;
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path])
+            .args(["/C", "start", ""])
+            .arg(&canonical_target)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&canonical_target)
+            .spawn()?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&canonical_target)
+            .spawn()?;
+    }
+
     Ok(())
 }
 
@@ -520,4 +525,46 @@ pub fn reset_system(
     }
 
     Ok(safety_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::AppPaths;
+    use std::env;
+
+    #[test]
+    fn test_validate_export_open_path_confines_to_exports_dir() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_open_path_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+
+        let valid_pdf = paths.exports_dir.join("receipt.pdf");
+        fs::write(&valid_pdf, b"%PDF-1.4").unwrap();
+        assert!(validate_export_open_path(&paths.exports_dir, valid_pdf.to_str().unwrap()).is_ok());
+
+        let disallowed_exe = paths.exports_dir.join("evil.exe");
+        fs::write(&disallowed_exe, b"MZ").unwrap();
+        assert!(matches!(
+            validate_export_open_path(&paths.exports_dir, disallowed_exe.to_str().unwrap()),
+            Err(AppError::Validation(_))
+        ));
+
+        let outside_pdf = paths.backups_dir.join("outside.pdf");
+        fs::write(&outside_pdf, b"%PDF-1.4").unwrap();
+        assert!(matches!(
+            validate_export_open_path(&paths.exports_dir, outside_pdf.to_str().unwrap()),
+            Err(AppError::Forbidden(_))
+        ));
+
+        let traversal = paths.exports_dir.join("..").join("backups").join("outside.pdf");
+        assert!(matches!(
+            validate_export_open_path(&paths.exports_dir, traversal.to_str().unwrap()),
+            Err(AppError::Forbidden(_))
+        ));
+
+        let _ = fs::remove_dir_all(tmp);
+    }
 }

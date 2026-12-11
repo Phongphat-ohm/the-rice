@@ -111,7 +111,7 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             money_deduct_amount REAL NOT NULL DEFAULT 0,
             net_amount REAL NOT NULL DEFAULT 0,
             remarks TEXT NOT NULL DEFAULT '',
-            payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'paid')),
+            payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'paid', 'voided')),
             payment_method TEXT NOT NULL DEFAULT '',
             payment_reference TEXT NOT NULL DEFAULT '',
             paid_at TEXT,
@@ -141,8 +141,10 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
 
         CREATE INDEX IF NOT EXISTS idx_tickets_status ON weigh_tickets(status);
         CREATE INDEX IF NOT EXISTS idx_tickets_type_date ON weigh_tickets(transaction_type, created_at);
+        CREATE INDEX IF NOT EXISTS idx_tickets_created_at ON weigh_tickets(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_tickets_plate ON weigh_tickets(license_plate);
         CREATE INDEX IF NOT EXISTS idx_stock_wh_prod ON stock_movements(warehouse_id, product_name_snapshot);
+        CREATE INDEX IF NOT EXISTS idx_stock_wh_prod_id ON stock_movements(warehouse_id, product_id);
 
         CREATE TABLE IF NOT EXISTS audit_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -318,6 +320,8 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         [],
     )?;
 
+    migrate_weigh_tickets_payment_status_check(conn)?;
+
     // RBAC migration: add role_id to users, seed default system roles, and backfill legacy users
     if !column_exists(conn, "users", "role_id") {
         conn.execute(
@@ -376,4 +380,203 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
     )?;
 
     Ok(())
+}
+
+/// Widen legacy `weigh_tickets.payment_status` CHECK constraint to allow `'voided'`
+/// and backfill any previously voided tickets whose `payment_status` was still `'unpaid'` or `'paid'`.
+fn migrate_weigh_tickets_payment_status_check(conn: &Connection) -> AppResult<()> {
+    let table_sql: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weigh_tickets'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+
+    let needs_rebuild = table_sql.contains("payment_status")
+        && table_sql.contains("CHECK")
+        && !table_sql.contains("payment_status IN ('unpaid', 'paid', 'voided')");
+
+    if needs_rebuild {
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let rebuild_result = conn.execute_batch(
+            "
+            BEGIN IMMEDIATE;
+
+            CREATE TABLE weigh_tickets_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_no TEXT NOT NULL UNIQUE,
+                queue_code TEXT NOT NULL DEFAULT '',
+                transaction_type TEXT NOT NULL CHECK(transaction_type IN ('buy', 'sell')),
+                status TEXT NOT NULL CHECK(status IN ('pending_out', 'completed', 'voided')),
+                license_plate TEXT NOT NULL,
+                company_id INTEGER REFERENCES companies(id),
+                company_name_snapshot TEXT NOT NULL,
+                product_id INTEGER REFERENCES products(id),
+                product_name_snapshot TEXT NOT NULL,
+                product_category_snapshot TEXT NOT NULL DEFAULT 'paddy',
+                warehouse_id INTEGER REFERENCES warehouses(id),
+                warehouse_name_snapshot TEXT NOT NULL DEFAULT '',
+                time_in TEXT NOT NULL,
+                time_out TEXT,
+                weight_deduct_value REAL NOT NULL DEFAULT 0,
+                weight_deduct_mode TEXT NOT NULL DEFAULT 'percent' CHECK(weight_deduct_mode IN ('percent', 'kg')),
+                unit_price REAL NOT NULL DEFAULT 0,
+                price_unit TEXT NOT NULL DEFAULT 'kg' CHECK(price_unit IN ('kg', 'ton')),
+                money_deduct_value REAL NOT NULL DEFAULT 0,
+                money_deduct_mode TEXT NOT NULL DEFAULT 'flat' CHECK(money_deduct_mode IN ('flat', 'per_ton')),
+                weight_in REAL NOT NULL DEFAULT 0,
+                weight_out REAL NOT NULL DEFAULT 0,
+                net_weight REAL NOT NULL DEFAULT 0,
+                weight_deduct_amount REAL NOT NULL DEFAULT 0,
+                remaining_weight REAL NOT NULL DEFAULT 0,
+                gross_amount REAL NOT NULL DEFAULT 0,
+                money_deduct_amount REAL NOT NULL DEFAULT 0,
+                net_amount REAL NOT NULL DEFAULT 0,
+                remarks TEXT NOT NULL DEFAULT '',
+                payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'paid', 'voided')),
+                payment_method TEXT NOT NULL DEFAULT '',
+                payment_reference TEXT NOT NULL DEFAULT '',
+                paid_at TEXT,
+                paid_by TEXT,
+                void_reason TEXT,
+                voided_by TEXT,
+                voided_at TEXT,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT INTO weigh_tickets_new (
+                id, ticket_no, queue_code, transaction_type, status, license_plate,
+                company_id, company_name_snapshot, product_id, product_name_snapshot, product_category_snapshot,
+                warehouse_id, warehouse_name_snapshot, time_in, time_out,
+                weight_deduct_value, weight_deduct_mode, unit_price, price_unit,
+                money_deduct_value, money_deduct_mode, weight_in, weight_out,
+                net_weight, weight_deduct_amount, remaining_weight,
+                gross_amount, money_deduct_amount, net_amount, remarks,
+                payment_status, payment_method, payment_reference, paid_at, paid_by,
+                void_reason, voided_by, voided_at, created_by, created_at, updated_at
+            )
+            SELECT
+                id, ticket_no, queue_code, transaction_type, status, license_plate,
+                company_id, company_name_snapshot, product_id, product_name_snapshot, product_category_snapshot,
+                warehouse_id, warehouse_name_snapshot, time_in, time_out,
+                weight_deduct_value, weight_deduct_mode, unit_price, price_unit,
+                money_deduct_value, money_deduct_mode, weight_in, weight_out,
+                net_weight, weight_deduct_amount, remaining_weight,
+                gross_amount, money_deduct_amount, net_amount, remarks,
+                CASE WHEN status = 'voided' THEN 'voided' ELSE payment_status END,
+                payment_method, payment_reference, paid_at, paid_by,
+                void_reason, voided_by, voided_at, created_by, created_at, updated_at
+            FROM weigh_tickets;
+
+            DROP TABLE weigh_tickets;
+            ALTER TABLE weigh_tickets_new RENAME TO weigh_tickets;
+
+            CREATE INDEX IF NOT EXISTS idx_tickets_status ON weigh_tickets(status);
+            CREATE INDEX IF NOT EXISTS idx_tickets_type_date ON weigh_tickets(transaction_type, created_at);
+            CREATE INDEX IF NOT EXISTS idx_tickets_created_at ON weigh_tickets(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_tickets_plate ON weigh_tickets(license_plate);
+            CREATE INDEX IF NOT EXISTS idx_tickets_queue_code ON weigh_tickets(queue_code);
+
+            COMMIT;
+            ",
+        );
+
+        if rebuild_result.is_err() {
+            let _ = conn.execute_batch("ROLLBACK;");
+        }
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        rebuild_result?;
+    }
+
+    conn.execute(
+        "UPDATE weigh_tickets SET payment_status = 'voided' WHERE status = 'voided' AND payment_status != 'voided'",
+        [],
+    )?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_legacy_weigh_tickets_payment_status_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE weigh_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_no TEXT NOT NULL UNIQUE,
+                queue_code TEXT NOT NULL DEFAULT '',
+                transaction_type TEXT NOT NULL CHECK(transaction_type IN ('buy', 'sell')),
+                status TEXT NOT NULL CHECK(status IN ('pending_out', 'completed', 'voided')),
+                license_plate TEXT NOT NULL,
+                company_id INTEGER,
+                company_name_snapshot TEXT NOT NULL,
+                product_id INTEGER,
+                product_name_snapshot TEXT NOT NULL,
+                product_category_snapshot TEXT NOT NULL DEFAULT 'paddy',
+                warehouse_id INTEGER,
+                warehouse_name_snapshot TEXT NOT NULL DEFAULT '',
+                time_in TEXT NOT NULL,
+                time_out TEXT,
+                weight_deduct_value REAL NOT NULL DEFAULT 0,
+                weight_deduct_mode TEXT NOT NULL DEFAULT 'percent',
+                unit_price REAL NOT NULL DEFAULT 0,
+                price_unit TEXT NOT NULL DEFAULT 'kg',
+                money_deduct_value REAL NOT NULL DEFAULT 0,
+                money_deduct_mode TEXT NOT NULL DEFAULT 'flat',
+                weight_in REAL NOT NULL DEFAULT 0,
+                weight_out REAL NOT NULL DEFAULT 0,
+                net_weight REAL NOT NULL DEFAULT 0,
+                weight_deduct_amount REAL NOT NULL DEFAULT 0,
+                remaining_weight REAL NOT NULL DEFAULT 0,
+                gross_amount REAL NOT NULL DEFAULT 0,
+                money_deduct_amount REAL NOT NULL DEFAULT 0,
+                net_amount REAL NOT NULL DEFAULT 0,
+                remarks TEXT NOT NULL DEFAULT '',
+                payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'paid')),
+                payment_method TEXT NOT NULL DEFAULT '',
+                payment_reference TEXT NOT NULL DEFAULT '',
+                paid_at TEXT,
+                paid_by TEXT,
+                void_reason TEXT,
+                voided_by TEXT,
+                voided_at TEXT,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO weigh_tickets (
+                ticket_no, transaction_type, status, license_plate,
+                company_name_snapshot, product_name_snapshot, time_in,
+                payment_status, created_by, created_at, updated_at
+            ) VALUES (
+                'BUY-256912-0001', 'buy', 'voided', '80-1234',
+                'ชาวนา', 'ข้าวเปลือก', '2026-12-01T08:00:00+07:00',
+                'paid', 'admin', '2026-12-01T08:00:00+07:00', '2026-12-01T08:00:00+07:00'
+            );
+            ",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let ps: String = conn
+            .query_row(
+                "SELECT payment_status FROM weigh_tickets WHERE ticket_no = 'BUY-256912-0001'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ps, "voided");
+
+        // Running migrations again should be a safe no-op
+        run_migrations(&conn).unwrap();
+    }
 }

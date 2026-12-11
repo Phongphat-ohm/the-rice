@@ -1,6 +1,5 @@
 use chrono::Local;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
@@ -8,31 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::security::auth::{build_session_user, hash_password, SessionUser};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize)]
-pub struct SetupStatus {
-    pub is_initialized: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct InitialSetupRequest {
-    pub mill_name: String,
-    pub mill_address: String,
-    pub mill_phone: String,
-    pub mill_tax_id: String,
-    pub admin_username: String,
-    pub admin_full_name: String,
-    pub admin_password: String,
-    pub buy_prefix: String,
-    pub sell_prefix: String,
-    pub rounding_mode: String,
-    pub default_paper_size: String,
-    pub queue_slip_width: String,
-    pub warehouse_code: String,
-    pub warehouse_name: String,
-    pub warehouse_location: String,
-    pub warehouse_capacity_tons: f64,
-    pub include_starter_products: bool,
-}
+pub use the_rice_core::models::{InitialSetupRequest, SetupStatus};
 
 #[tauri::command]
 pub fn get_setup_status(state: State<AppState>) -> AppResult<SetupStatus> {

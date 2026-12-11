@@ -1,59 +1,18 @@
 use chrono::Local;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::db::{parse_date_exclusive_upper_bound, parse_date_lower_bound};
 use crate::error::{AppError, AppResult};
 use crate::security::rbac::require_permission;
 use crate::state::AppState;
 
-#[derive(Debug, Serialize)]
-pub struct DashboardSummary {
-    pub today_date: String,
-    pub today_buy_count: i64,
-    pub today_buy_weight: f64,
-    pub today_buy_amount: f64,
-    pub today_sell_count: i64,
-    pub today_sell_weight: f64,
-    pub today_sell_amount: f64,
-    pub pending_trucks_count: i64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ReportFilter {
-    pub date_from: String,
-    pub date_to: String,
-    pub transaction_type: Option<String>, // None | "buy" | "sell"
-}
-
-#[derive(Debug, Serialize)]
-pub struct GroupSummaryRow {
-    pub label: String,
-    pub transaction_type: String,
-    pub ticket_count: i64,
-    pub total_net_weight: f64,
-    pub total_remaining_weight: f64,
-    pub total_gross_amount: f64,
-    pub total_money_deduct: f64,
-    pub total_net_amount: f64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ReportSummary {
-    pub buy_count: i64,
-    pub buy_remaining_weight: f64,
-    pub buy_net_amount: f64,
-    pub sell_count: i64,
-    pub sell_remaining_weight: f64,
-    pub sell_net_amount: f64,
-    pub by_product: Vec<GroupSummaryRow>,
-    pub by_company: Vec<GroupSummaryRow>,
-    pub by_day: Vec<GroupSummaryRow>,
-}
+pub use the_rice_core::models::{DashboardSummary, GroupSummaryRow, ReportFilter, ReportSummary};
 
 #[tauri::command]
 pub fn get_dashboard_summary(state: State<AppState>) -> AppResult<DashboardSummary> {
     let today = Local::now().format("%Y-%m-%d").to_string();
+    let tomorrow = parse_date_exclusive_upper_bound(&today)?;
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
@@ -63,16 +22,18 @@ pub fn get_dashboard_summary(state: State<AppState>) -> AppResult<DashboardSumma
     let (today_buy_count, today_buy_weight, today_buy_amount): (i64, f64, f64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
          FROM weigh_tickets
-         WHERE status = 'completed' AND transaction_type = 'buy' AND substr(created_at, 1, 10) = ?1",
-        params![today],
+         WHERE status = 'completed' AND transaction_type = 'buy'
+           AND created_at >= ?1 AND created_at < ?2",
+        params![today, tomorrow],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
 
     let (today_sell_count, today_sell_weight, today_sell_amount): (i64, f64, f64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
          FROM weigh_tickets
-         WHERE status = 'completed' AND transaction_type = 'sell' AND substr(created_at, 1, 10) = ?1",
-        params![today],
+         WHERE status = 'completed' AND transaction_type = 'sell'
+           AND created_at >= ?1 AND created_at < ?2",
+        params![today, tomorrow],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
 
@@ -102,12 +63,15 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
         require_permission(&conn, &session, "reports.view")?;
     }
 
+    let date_start = parse_date_lower_bound(&filter.date_from)?;
+    let date_end_excl = parse_date_exclusive_upper_bound(&filter.date_to)?;
+
     let (buy_count, buy_remaining_weight, buy_net_amount): (i64, f64, f64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
          FROM weigh_tickets
          WHERE status = 'completed' AND transaction_type = 'buy'
-           AND substr(created_at, 1, 10) >= ?1 AND substr(created_at, 1, 10) <= ?2",
-        params![filter.date_from, filter.date_to],
+           AND created_at >= ?1 AND created_at < ?2",
+        params![date_start, date_end_excl],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
 
@@ -115,8 +79,8 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
          FROM weigh_tickets
          WHERE status = 'completed' AND transaction_type = 'sell'
-           AND substr(created_at, 1, 10) >= ?1 AND substr(created_at, 1, 10) <= ?2",
-        params![filter.date_from, filter.date_to],
+           AND created_at >= ?1 AND created_at < ?2",
+        params![date_start, date_end_excl],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
 
@@ -134,7 +98,7 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
                         COALESCE(SUM(net_amount), 0)
                  FROM weigh_tickets
                  WHERE status = 'completed'
-                   AND substr(created_at, 1, 10) >= ?1 AND substr(created_at, 1, 10) <= ?2
+                   AND created_at >= ?1 AND created_at < ?2
                    AND transaction_type = ?3
                  GROUP BY grp, transaction_type
                  ORDER BY {order_expr}"
@@ -147,7 +111,7 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
                         COALESCE(SUM(net_amount), 0)
                  FROM weigh_tickets
                  WHERE status = 'completed'
-                   AND substr(created_at, 1, 10) >= ?1 AND substr(created_at, 1, 10) <= ?2
+                   AND created_at >= ?1 AND created_at < ?2
                  GROUP BY grp, transaction_type
                  ORDER BY {order_expr}"
             )
@@ -168,10 +132,10 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
         };
 
         let rows = if let Some(tf) = type_filter {
-            stmt.query_map(params![filter.date_from, filter.date_to, tf], map_row)?
+            stmt.query_map(params![date_start, date_end_excl, tf], map_row)?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            stmt.query_map(params![filter.date_from, filter.date_to], map_row)?
+            stmt.query_map(params![date_start, date_end_excl], map_row)?
                 .collect::<Result<Vec<_>, _>>()?
         };
         Ok(rows)
@@ -192,4 +156,50 @@ pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppRe
         by_company,
         by_day,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{open_connection, AppPaths};
+    use std::env;
+    use std::fs;
+
+    #[test]
+    fn test_report_date_range_uses_idx_tickets_type_date() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_report_idx_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        let start = parse_date_lower_bound("2026-12-01").unwrap();
+        let end_excl = parse_date_exclusive_upper_bound("2026-12-31").unwrap();
+
+        let mut stmt = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
+                 FROM weigh_tickets
+                 WHERE status = 'completed' AND transaction_type = 'buy'
+                   AND created_at >= ?1 AND created_at < ?2",
+            )
+            .unwrap();
+
+        let plan_lines: Vec<String> = stmt
+            .query_map(params![start, end_excl], |r| r.get::<_, String>(3))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        assert!(
+            plan_lines.iter().any(|l| l.contains("idx_tickets_type_date")),
+            "Expected idx_tickets_type_date in report query plan, got: {plan_lines:?}"
+        );
+
+        drop(stmt);
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
 }

@@ -1,387 +1,42 @@
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{AppError, AppResult};
 use crate::security::auth::{require_auth, SessionUser};
 
-#[derive(Debug, Clone, Serialize)]
-pub struct PermissionDef {
-    pub key: &'static str,
-    pub group: &'static str,
-    pub group_label: &'static str,
-    pub label: &'static str,
-    pub description: &'static str,
-    pub default_operator: bool,
-}
-
-pub const PERMISSIONS: &[PermissionDef] = &[
-    // Dashboard
-    PermissionDef {
-        key: "dashboard.view",
-        group: "dashboard",
-        group_label: "แดชบอร์ด",
-        label: "ดูหน้าภาพรวม (Dashboard)",
-        description: "ดูสรุปยอดรับซื้อ ขายออก รถรอชั่ง และรายการล่าสุดประจำวัน",
-        default_operator: true,
-    },
-    // Buy
-    PermissionDef {
-        key: "buy.view",
-        group: "buy",
-        group_label: "รับซื้อ (Buy)",
-        label: "ดูรายการและประวัติรับซื้อ",
-        description: "เข้าหน้าซื้อข้าวเปลือก ดูคิวรอชั่ง ประวัติบิล และพิมพ์ใบเสร็จรับซื้อ",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "buy.create",
-        group: "buy",
-        group_label: "รับซื้อ (Buy)",
-        label: "ชั่งเข้า / ชั่งออก / บันทึกบิลรับซื้อ",
-        description: "สร้างคิวรถเข้าและบันทึกน้ำหนักปิดบิลรับซื้อ",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "buy.void",
-        group: "buy",
-        group_label: "รับซื้อ (Buy)",
-        label: "ยกเลิกบิลรับซื้อ (Void)",
-        description: "ยกเลิกบิลรับซื้อที่เสร็จสมบูรณ์แล้วพร้อมตีกลับยอดสต็อก",
-        default_operator: false,
-    },
-    // Sell
-    PermissionDef {
-        key: "sell.view",
-        group: "sell",
-        group_label: "ขายออก (Sell)",
-        label: "ดูรายการและประวัติขายออก",
-        description: "เข้าหน้าขายออก ดูคิวรอชั่ง ประวัติบิล และพิมพ์ใบเสร็จขาย",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "sell.create",
-        group: "sell",
-        group_label: "ขายออก (Sell)",
-        label: "ชั่งเข้า / ชั่งออก / บันทึกบิลขายออก",
-        description: "สร้างคิวรถเข้าและบันทึกน้ำหนักปิดบิลขายออก",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "sell.void",
-        group: "sell",
-        group_label: "ขายออก (Sell)",
-        label: "ยกเลิกบิลขายออก (Void)",
-        description: "ยกเลิกบิลขายออกที่เสร็จสมบูรณ์แล้วพร้อมตีกลับยอดสต็อก",
-        default_operator: false,
-    },
-    // Payments
-    PermissionDef {
-        key: "payments.view",
-        group: "payments",
-        group_label: "การชำระเงิน",
-        label: "ดูหน้าการชำระเงินและสถานะบิล",
-        description: "ตรวจสอบบิลค้างชำระ บิลชำระแล้ว และพิมพ์ใบเสร็จรับ/จ่ายเงิน",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "payments.pay",
-        group: "payments",
-        group_label: "การชำระเงิน",
-        label: "บันทึกการรับ/จ่ายเงิน",
-        description: "ยืนยันการรับหรือจ่ายเงินสด โอนเงิน หรือเช็คสำหรับบิลที่ปิดแล้ว",
-        default_operator: true,
-    },
-    // Milling
-    PermissionDef {
-        key: "milling.view",
-        group: "milling",
-        group_label: "การสีข้าว (Milling)",
-        label: "ดูรายการรอบสีข้าวและรายละเอียด",
-        description: "ดูสถานะรอบสีข้าว ผลผลิต และประวัติการแก้ไข (Revision Log)",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "milling.create",
-        group: "milling",
-        group_label: "การสีข้าว (Milling)",
-        label: "เริ่มรอบสีข้าวและปิดรอบสีข้าว",
-        description: "เบิกข้าวเปลือกเข้าสีและบันทึกผลผลิตเมื่อสีเสร็จสิ้น",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "milling.edit",
-        group: "milling",
-        group_label: "การสีข้าว (Milling)",
-        label: "แก้ไขข้อมูลรอบสีข้าว",
-        description: "ปรับแก้ยอดรับเข้า/ผลผลิตของรอบสีข้าวพร้อมบันทึกเหตุผล",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "milling.void",
-        group: "milling",
-        group_label: "การสีข้าว (Milling)",
-        label: "ยกเลิกรอบสีข้าว (Void)",
-        description: "ยกเลิกรอบสีข้าวและตีกลับรายการเคลื่อนไหวสต็อกทั้งหมด",
-        default_operator: false,
-    },
-    // Warehouse
-    PermissionDef {
-        key: "warehouse.view",
-        group: "warehouse",
-        group_label: "คลังสินค้าและสต็อก",
-        label: "ดูหน้าคลังสินค้า สต็อก และประวัติเคลื่อนไหว",
-        description: "ดูยอดคงเหลือแต่ละโกดัง กราฟความจุ และบัญชีเคลื่อนไหวสต็อก",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "warehouse.manage",
-        group: "warehouse",
-        group_label: "คลังสินค้าและสต็อก",
-        label: "สร้าง/แก้ไขข้อมูลคลังสินค้า",
-        description: "เพิ่มโกดังใหม่ แก้ไขชื่อ ความจุ ตำแหน่ง หรือเปิด-ปิดใช้งานโกดัง",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "warehouse.adjust",
-        group: "warehouse",
-        group_label: "คลังสินค้าและสต็อก",
-        label: "ปรับยอดสต็อก (Stock Adjust)",
-        description: "เพิ่มหรือลดยอดสต็อกในโกดังด้วยตนเอง",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "warehouse.transfer",
-        group: "warehouse",
-        group_label: "คลังสินค้าและสต็อก",
-        label: "โอนย้ายสินค้าระหว่างคลัง (Transfer)",
-        description: "โอนย้ายสินค้าจากโกดังต้นทางไปยังโกดังปลายทาง",
-        default_operator: true,
-    },
-    // Products
-    PermissionDef {
-        key: "products.view",
-        group: "products",
-        group_label: "ข้อมูลสินค้า",
-        label: "ดูหน้ารายการสินค้า",
-        description: "ดูรายการสินค้า ราคามาตรฐาน และโกดังเริ่มต้น",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "products.manage",
-        group: "products",
-        group_label: "ข้อมูลสินค้า",
-        label: "เพิ่ม/แก้ไข/เปิด-ปิดรายการสินค้า",
-        description: "จัดการข้อมูลสินค้า ราคารับซื้อ-ขายมาตรฐาน และสถานะการใช้งาน",
-        default_operator: true,
-    },
-    // Companies
-    PermissionDef {
-        key: "companies.view",
-        group: "companies",
-        group_label: "ข้อมูลคู่ค้า",
-        label: "ดูหน้ารายชื่อคู่ค้า/ลูกค้า",
-        description: "ดูข้อมูลชาวนา โรงสี และคู่ค้าที่บันทึกไว้ในระบบ",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "companies.manage",
-        group: "companies",
-        group_label: "ข้อมูลคู่ค้า",
-        label: "เพิ่ม/แก้ไข/เปิด-ปิดรายชื่อคู่ค้า",
-        description: "จัดการรายชื่อผู้ขาย ผู้ซื้อ เบอร์โทร และเลขผู้เสียภาษี",
-        default_operator: true,
-    },
-    // Reports
-    PermissionDef {
-        key: "reports.view",
-        group: "reports",
-        group_label: "รายงาน",
-        label: "ดูรายงานสรุปและกราฟวิเคราะห์",
-        description: "ดูรายงานสรุปตามช่วงวันที่ แยกตามสินค้า คู่ค้า และรายวัน",
-        default_operator: true,
-    },
-    PermissionDef {
-        key: "reports.export",
-        group: "reports",
-        group_label: "รายงาน",
-        label: "ส่งออกไฟล์รายงาน (.xlsx / .csv)",
-        description: "บันทึกไฟล์รายงานและรายการรอบสีข้าวออกเป็น Excel หรือ CSV",
-        default_operator: true,
-    },
-    // Settings
-    PermissionDef {
-        key: "settings.general",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "ตั้งค่าข้อมูลโรงสี เอกสาร และการพิมพ์",
-        description: "แก้ไขข้อมูลโรงสี Prefix เอกสาร ขนาดกระดาษ และชื่อผู้ลงนาม",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.users",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "จัดการผู้ใช้งานระบบ",
-        description: "สร้าง แก้ไขบทบาท รีเซ็ตรหัสผ่าน ระงับบัญชี และกำหนดสิทธิ์เฉพาะคน",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.roles",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "จัดการบทบาทและสิทธิ์ (Roles)",
-        description: "สร้าง แก้ไข และลบบทบาทพร้อมกำหนดชุดสิทธิ์ของแต่ละบทบาท",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.audit",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "ดูประวัติการใช้งาน (Audit Logs)",
-        description: "ตรวจสอบบันทึกการเข้าสู่ระบบและประวัติการแก้ไขข้อมูลทั้งหมด",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.errors",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "ดูบันทึกข้อผิดพลาดระบบ (Error Logs)",
-        description: "ตรวจสอบข้อผิดพลาดของระบบและธุรกรรมที่ถูกย้อนกลับ",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.backup",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "สำรองและกู้คืนฐานข้อมูล (Backup / Restore)",
-        description: "สร้างไฟล์สำรองฐานข้อมูลและกู้คืนข้อมูลจากไฟล์สำรอง",
-        default_operator: false,
-    },
-    PermissionDef {
-        key: "settings.reset",
-        group: "settings",
-        group_label: "ตั้งค่าและระบบ",
-        label: "ล้างข้อมูลรายการ / คืนค่าโรงงาน (Reset System)",
-        description: "ล้างข้อมูลรายการซื้อ-ขาย-สีข้าว หรือรีเซ็ตระบบกลับเป็นค่าเริ่มต้น",
-        default_operator: false,
-    },
-];
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct UserPermissionOverride {
-    pub permission_key: String,
-    pub effect: String, // "grant" | "deny"
-}
-
-#[derive(Debug, Clone)]
-pub struct ResolvedAccess {
-    pub is_active: bool,
-    pub role_id: i64,
-    pub role_code: String,
-    pub role_name: String,
-    pub is_super_admin: bool,
-    pub effective_permissions: Vec<String>,
-}
-
-impl ResolvedAccess {
-    pub fn has_permission(&self, perm: &str) -> bool {
-        if !self.is_active {
-            return false;
-        }
-        if self.is_super_admin {
-            return true;
-        }
-        self.effective_permissions.iter().any(|p| p == perm)
-    }
-
-    pub fn has_any_permission(&self, perms: &[&str]) -> bool {
-        if !self.is_active {
-            return false;
-        }
-        if self.is_super_admin {
-            return true;
-        }
-        perms.iter().any(|p| self.effective_permissions.iter().any(|ep| ep == p))
-    }
-}
-
-pub fn all_permission_keys() -> Vec<String> {
-    PERMISSIONS.iter().map(|p| p.key.to_string()).collect()
-}
-
-pub fn default_operator_permissions() -> Vec<&'static str> {
-    PERMISSIONS
-        .iter()
-        .filter(|p| p.default_operator)
-        .map(|p| p.key)
-        .collect()
-}
-
-pub fn is_valid_permission(key: &str) -> bool {
-    PERMISSIONS.iter().any(|p| p.key == key)
-}
-
-pub fn permission_label(key: &str) -> &'static str {
-    PERMISSIONS
-        .iter()
-        .find(|p| p.key == key)
-        .map(|p| p.label)
-        .unwrap_or("สิทธิ์ที่กำหนด")
-}
-
-pub fn validate_permission_keys(keys: &[String]) -> AppResult<()> {
-    for k in keys {
-        if !is_valid_permission(k) {
-            return Err(AppError::Validation(format!("ไม่พบรหัสสิทธิ์ '{k}' ในระบบ")));
-        }
-    }
-    Ok(())
-}
-
-pub fn validate_overrides(overrides: &[UserPermissionOverride]) -> AppResult<()> {
-    let mut seen = HashSet::new();
-    for ov in overrides {
-        if !is_valid_permission(&ov.permission_key) {
-            return Err(AppError::Validation(format!(
-                "ไม่พบรหัสสิทธิ์ '{}' ในระบบ",
-                ov.permission_key
-            )));
-        }
-        if ov.effect != "grant" && ov.effect != "deny" {
-            return Err(AppError::Validation(format!(
-                "รูปแบบ override '{}' ไม่ถูกต้อง (ต้องเป็น grant หรือ deny)",
-                ov.effect
-            )));
-        }
-        if !seen.insert(ov.permission_key.as_str()) {
-            return Err(AppError::Validation(format!(
-                "มีการกำหนด override ซ้ำสำหรับสิทธิ์ '{}'",
-                ov.permission_key
-            )));
-        }
-    }
-    Ok(())
-}
+pub use the_rice_core::auth::{
+    all_permission_keys, default_operator_permissions, ensure_not_escalating, is_valid_permission,
+    permission_label, validate_overrides, validate_permission_keys, PermissionDef, ResolvedAccess,
+    UserPermissionOverride, PERMISSIONS,
+};
 
 pub fn resolve_user_access(conn: &Connection, user_id: i64) -> AppResult<ResolvedAccess> {
-    let (is_active, role_id, role_code, role_name, is_super_admin): (i64, i64, String, String, i64) =
-        conn.query_row(
-            "SELECT u.is_active, r.id, r.code, r.name, r.is_super_admin
+    let (is_active, must_change_password, role_id, role_code, role_name, is_super_admin): (
+        i64,
+        i64,
+        i64,
+        String,
+        String,
+        i64,
+    ) = conn
+        .query_row(
+            "SELECT u.is_active, u.must_change_password, r.id, r.code, r.name, r.is_super_admin
              FROM users u
              JOIN roles r ON r.id = u.role_id
              WHERE u.id = ?1",
             params![user_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .map_err(|_| AppError::Unauthorized)?;
 
     let active = is_active != 0;
+    let must_change = must_change_password != 0;
     let super_admin = is_super_admin != 0;
 
     if !active {
         return Ok(ResolvedAccess {
             is_active: false,
+            must_change_password: must_change,
             role_id,
             role_code,
             role_name,
@@ -393,6 +48,7 @@ pub fn resolve_user_access(conn: &Connection, user_id: i64) -> AppResult<Resolve
     if super_admin {
         return Ok(ResolvedAccess {
             is_active: true,
+            must_change_password: must_change,
             role_id,
             role_code,
             role_name,
@@ -430,6 +86,7 @@ pub fn resolve_user_access(conn: &Connection, user_id: i64) -> AppResult<Resolve
 
     Ok(ResolvedAccess {
         is_active: true,
+        must_change_password: must_change,
         role_id,
         role_code,
         role_name,
@@ -447,6 +104,9 @@ pub fn require_permission(
     let access = resolve_user_access(conn, user.id)?;
     if !access.is_active {
         return Err(AppError::Unauthorized);
+    }
+    if access.must_change_password {
+        return Err(AppError::PasswordChangeRequired);
     }
     if !access.has_permission(perm) {
         return Err(AppError::Forbidden(permission_label(perm).to_string()));
@@ -479,6 +139,9 @@ pub fn require_any_permission(
     if !access.is_active {
         return Err(AppError::Unauthorized);
     }
+    if access.must_change_password {
+        return Err(AppError::PasswordChangeRequired);
+    }
     if !access.has_any_permission(perms) {
         let primary = perms
             .first()
@@ -502,25 +165,6 @@ pub fn require_any_permission(
         permissions: access.effective_permissions,
         must_change_password: user.must_change_password,
     })
-}
-
-/// Ensures a non-super-admin actor cannot grant permissions they do not themselves hold.
-pub fn ensure_not_escalating(
-    actor_access: &ResolvedAccess,
-    granted_permissions: &[String],
-) -> AppResult<()> {
-    if actor_access.is_super_admin {
-        return Ok(());
-    }
-    for perm in granted_permissions {
-        if !actor_access.has_permission(perm) {
-            return Err(AppError::Forbidden(format!(
-                "ไม่สามารถมอบสิทธิ์ '{}' ที่ตนเองไม่มีได้",
-                permission_label(perm)
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub fn count_active_super_admins(
@@ -615,7 +259,6 @@ mod tests {
         .unwrap();
         let uid = conn.last_insert_rowid();
 
-        // Grant buy.void (not in operator) and deny buy.create (in operator)
         conn.execute(
             "INSERT INTO user_permission_overrides (user_id, permission_key, effect) VALUES (?1, 'buy.void', 'grant')",
             params![uid],
@@ -630,7 +273,7 @@ mod tests {
         let access = resolve_user_access(&conn, uid).unwrap();
         assert!(access.has_permission("buy.void"));
         assert!(!access.has_permission("buy.create"));
-        assert!(access.has_permission("buy.view")); // inherited from operator
+        assert!(access.has_permission("buy.view"));
     }
 
     #[test]
@@ -659,16 +302,13 @@ mod tests {
         .unwrap();
         let mgr_id = conn.last_insert_rowid();
 
-        // Last super admin check
         assert_eq!(count_active_super_admins(&conn, None).unwrap(), 1);
         assert_eq!(count_active_super_admins(&conn, Some(admin_id)).unwrap(), 0);
 
-        // Escalation guard: mgr cannot grant settings.reset which they don't have
         let mgr_access = resolve_user_access(&conn, mgr_id).unwrap();
         assert!(ensure_not_escalating(&mgr_access, &["buy.view".into()]).is_ok());
         assert!(ensure_not_escalating(&mgr_access, &["settings.reset".into()]).is_err());
 
-        // Super admin can grant anything
         let admin_access = resolve_user_access(&conn, admin_id).unwrap();
         assert!(ensure_not_escalating(&admin_access, &["settings.reset".into()]).is_ok());
     }

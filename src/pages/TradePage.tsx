@@ -118,14 +118,33 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
   };
 
   const handleVoid = async (t: WeighTicket) => {
+    const isPaid = t.payment_status === "paid";
+    if (isPaid) {
+      const confirmed = await swal.confirm({
+        title: `บิล ${t.ticket_no} ชำระเงินแล้ว!`,
+        text: "การยกเลิกบิลที่จ่าย/รับเงินแล้วจะเปลี่ยนสถานะการเงินเป็น 'ยกเลิกแล้ว' และคืนยอดสต็อก คุณต้องการดำเนินการต่อหรือไม่?",
+        confirmText: "ดำเนินการยกเลิกและคืนเงิน",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+
     const reason = await swal.promptReason(
-      `ยืนยันยกเลิกใบเสร็จ ${t.ticket_no}`,
-      "ระบุเหตุผลการยกเลิก เช่น กรอกราคาผิด / ชั่งน้ำหนักซ้ำ"
+      isPaid
+        ? `ระบุเหตุผลการยกเลิกและคืนเงิน (${t.ticket_no})`
+        : `ยืนยันยกเลิกใบเสร็จ ${t.ticket_no}`,
+      isPaid
+        ? "ระบุเหตุผลและรายละเอียดการคืนเงิน เช่น คืนเงินสดลูกค้าแล้ว / โอนคืนแล้ว"
+        : "ระบุเหตุผลการยกเลิก เช่น กรอกราคาผิด / ชั่งน้ำหนักซ้ำ"
     );
     if (!reason) return;
     try {
-      await api.voidTicket(t.id, reason);
-      void swal.toastSuccess(`ยกเลิกใบเสร็จ ${t.ticket_no} และคืนยอดสต็อกแล้ว`);
+      await api.voidTicket(t.id, reason, isPaid);
+      void swal.toastSuccess(
+        isPaid
+          ? `ยกเลิกใบเสร็จ ${t.ticket_no} เปลี่ยนสถานะการเงินเป็นยกเลิก และคืนยอดสต็อกแล้ว`
+          : `ยกเลิกใบเสร็จ ${t.ticket_no} และคืนยอดสต็อกแล้ว`
+      );
       await loadAll();
     } catch (err) {
       void swal.alertError("ยกเลิกเอกสารไม่สำเร็จ", String(err));

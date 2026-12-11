@@ -1,12 +1,12 @@
 use chrono::Local;
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
 use crate::security::auth::{
-    build_session_user, hash_password, require_auth, verify_password, SessionUser,
+    build_session_user, hash_password, require_auth_allow_password_change, verify_password,
+    SessionUser,
 };
 use crate::security::rbac::{
     count_active_super_admins, ensure_not_escalating, require_permission, resolve_user_access,
@@ -14,53 +14,9 @@ use crate::security::rbac::{
 };
 use crate::state::AppState;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct UserInfo {
-    pub id: i64,
-    pub username: String,
-    pub full_name: String,
-    pub role: String,
-    pub role_id: i64,
-    pub role_code: String,
-    pub role_name: String,
-    pub is_super_admin: bool,
-    pub is_active: bool,
-    pub must_change_password: bool,
-    pub overrides: Vec<UserPermissionOverride>,
-    pub created_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LoginRequest {
-    pub username: String,
-    pub password: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateUserRequest {
-    pub username: String,
-    pub password: String,
-    pub full_name: String,
-    pub role_id: i64,
-    #[serde(default)]
-    pub overrides: Vec<UserPermissionOverride>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateUserRequest {
-    pub id: i64,
-    pub full_name: String,
-    pub role_id: i64,
-    pub is_active: bool,
-    #[serde(default)]
-    pub overrides: Vec<UserPermissionOverride>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ChangePasswordRequest {
-    pub current_password: String,
-    pub new_password: String,
-}
+pub use the_rice_core::models::{
+    ChangePasswordRequest, CreateUserRequest, LoginRequest, UpdateUserRequest, UserInfo,
+};
 
 fn load_user_info(conn: &Connection, user_id: i64) -> AppResult<UserInfo> {
     let row = conn
@@ -225,7 +181,7 @@ pub fn change_password(state: State<AppState>, req: ChangePasswordRequest) -> Ap
         .session
         .lock()
         .map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let user = require_auth_allow_password_change(&session)?;
 
     let mut conn = state
         .db

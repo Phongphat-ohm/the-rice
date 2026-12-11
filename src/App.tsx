@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Factory,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   Package,
   Scale,
@@ -52,9 +53,14 @@ const ReportsPage = lazy(() =>
 export function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [publicMillName, setPublicMillName] = useState<string>("");
   const [isInitialized, setIsInitialized] = useState(true);
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [forceCurrentPassword, setForceCurrentPassword] = useState("");
+  const [forceNewPassword, setForceNewPassword] = useState("");
+  const [forceConfirmPassword, setForceConfirmPassword] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
   const [pdfModal, setPdfModal] = useState<{
     ticket: WeighTicket;
     justPaid: boolean;
@@ -106,10 +112,15 @@ export function App() {
         const status = await api.getSetupStatus();
         setIsInitialized(status.is_initialized);
         if (status.is_initialized) {
-          const [u, s] = await Promise.all([api.getCurrentUser(), api.getSettings()]);
+          const [u, branding] = await Promise.all([
+            api.getCurrentUser(),
+            api.getPublicBranding(),
+          ]);
+          setPublicMillName(branding.mill_name);
           setUser(u);
-          setSettings(s);
-          if (u) {
+          if (u && !u.must_change_password) {
+            const s = await api.getSettings();
+            setSettings(s);
             setActiveTab((prev) => (canAccessTab(u, prev) ? prev : getFirstAllowedTab(u)));
           }
         }
@@ -125,6 +136,7 @@ export function App() {
   const handleSetupCompleted = async (u: SessionUser) => {
     const s = await api.getSettings();
     setIsInitialized(true);
+    setPublicMillName(s.mill_name);
     setUser(u);
     setSettings(s);
     setActiveTab("dashboard");
@@ -133,15 +145,51 @@ export function App() {
   const handleFactoryReset = () => {
     setUser(null);
     setSettings(null);
+    setPublicMillName("");
     setPdfModal(null);
     setIsInitialized(false);
   };
 
   const handleLogin = async (u: SessionUser) => {
     setUser(u);
+    if (u.must_change_password) {
+      setSettings(null);
+      return;
+    }
     const s = await api.getSettings();
+    setPublicMillName(s.mill_name);
     setSettings(s);
     setActiveTab(getFirstAllowedTab(u));
+  };
+
+  const handleForcePasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (changingPassword) return;
+    if (forceNewPassword.length < 4) {
+      void swal.alertError("รหัสผ่านสั้นเกินไป", "รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร");
+      return;
+    }
+    if (forceNewPassword !== forceConfirmPassword) {
+      void swal.alertError("รหัสผ่านไม่ตรงกัน", "กรุณายืนยันรหัสผ่านใหม่ให้ตรงกัน");
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const updatedUser = await api.changePassword(forceCurrentPassword, forceNewPassword);
+      const s = await api.getSettings();
+      setForceCurrentPassword("");
+      setForceNewPassword("");
+      setForceConfirmPassword("");
+      setUser(updatedUser);
+      setPublicMillName(s.mill_name);
+      setSettings(s);
+      setActiveTab(getFirstAllowedTab(updatedUser));
+      void swal.toastSuccess("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
+    } catch (err) {
+      void swal.alertError("เปลี่ยนรหัสผ่านไม่สำเร็จ", String(err));
+    } finally {
+      setChangingPassword(false);
+    }
   };
 
   const handleUserUpdated = (u: SessionUser) => {
@@ -187,7 +235,109 @@ export function App() {
     return <SetupWizardPage onSetupCompleted={(u) => void handleSetupCompleted(u)} />;
   }
 
-  if (!user || !settings) {
+  if (!user) {
+    return <LoginPage onLoginSuccess={(u) => void handleLogin(u)} />;
+  }
+
+  if (user.must_change_password) {
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-[#f7f6f3] text-stone-900">
+        <TitleBar millName={publicMillName || undefined} user={user} />
+        <main className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200/90 bg-white p-7 shadow-sm">
+            <div className="mb-5 flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-stone-900">
+                  จำเป็นต้องเปลี่ยนรหัสผ่านใหม่
+                </h1>
+                <p className="text-xs text-stone-600">
+                  บัญชี {user.full_name} ({user.username}) ต้องตั้งรหัสผ่านใหม่ก่อนเข้าใช้งานระบบ
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleForcePasswordSubmit(e)} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="force-current-pw"
+                  className="mb-1.5 block text-xs font-semibold text-stone-700"
+                >
+                  รหัสผ่านปัจจุบัน (รหัสชั่วคราว)
+                </label>
+                <input
+                  id="force-current-pw"
+                  type="password"
+                  value={forceCurrentPassword}
+                  onChange={(e) => setForceCurrentPassword(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 bg-stone-50/70 px-3.5 py-2.5 text-sm text-stone-900 focus:border-amber-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="force-new-pw"
+                  className="mb-1.5 block text-xs font-semibold text-stone-700"
+                >
+                  รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)
+                </label>
+                <input
+                  id="force-new-pw"
+                  type="password"
+                  value={forceNewPassword}
+                  onChange={(e) => setForceNewPassword(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 bg-stone-50/70 px-3.5 py-2.5 text-sm text-stone-900 focus:border-amber-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                  minLength={4}
+                  required
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="force-confirm-pw"
+                  className="mb-1.5 block text-xs font-semibold text-stone-700"
+                >
+                  ยืนยันรหัสผ่านใหม่
+                </label>
+                <input
+                  id="force-confirm-pw"
+                  type="password"
+                  value={forceConfirmPassword}
+                  onChange={(e) => setForceConfirmPassword(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 bg-stone-50/70 px-3.5 py-2.5 text-sm text-stone-900 focus:border-amber-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                  minLength={4}
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="flex-1 rounded-xl border border-stone-300 bg-white py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer transition"
+                >
+                  ออกจากระบบ
+                </button>
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="flex-1 rounded-xl bg-amber-700 py-2.5 text-sm font-bold text-white hover:bg-amber-800 disabled:opacity-50 cursor-pointer transition"
+                >
+                  {changingPassword ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!settings) {
     return <LoginPage onLoginSuccess={(u) => void handleLogin(u)} />;
   }
 

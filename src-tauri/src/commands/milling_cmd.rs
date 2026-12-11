@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::Local;
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::State;
 
 use crate::commands::warehouse_cmd::record_stock_movement;
@@ -12,108 +12,11 @@ use crate::error::{AppError, AppResult};
 use crate::security::rbac::require_permission;
 use crate::state::AppState;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MillingInputItem {
-    pub id: i64,
-    pub batch_id: i64,
-    pub warehouse_id: i64,
-    pub warehouse_name_snapshot: String,
-    pub product_id: Option<i64>,
-    pub product_name_snapshot: String,
-    pub product_category_snapshot: String,
-    pub quantity_kg: f64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MillingOutputItem {
-    pub id: i64,
-    pub batch_id: i64,
-    pub warehouse_id: i64,
-    pub warehouse_name_snapshot: String,
-    pub product_id: Option<i64>,
-    pub product_name_snapshot: String,
-    pub product_category_snapshot: String,
-    pub quantity_kg: f64,
-    pub yield_percent: f64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MillingRevision {
-    pub id: i64,
-    pub batch_id: i64,
-    pub revision_no: i64,
-    pub reason: String,
-    pub summary_note: String,
-    pub edited_by: String,
-    pub edited_at: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MillingBatch {
-    pub id: i64,
-    pub batch_no: String,
-    pub status: String,
-    pub started_at: String,
-    pub completed_at: Option<String>,
-    pub total_input_kg: f64,
-    pub total_output_kg: f64,
-    pub milled_rice_kg: f64,
-    pub loss_kg: f64,
-    pub loss_percent: f64,
-    pub yield_percent: f64,
-    pub milled_rice_percent: f64,
-    pub remarks: String,
-    pub void_reason: Option<String>,
-    pub voided_by: Option<String>,
-    pub voided_at: Option<String>,
-    pub created_by: String,
-    pub created_at: String,
-    pub updated_at: String,
-    pub inputs: Vec<MillingInputItem>,
-    pub outputs: Vec<MillingOutputItem>,
-    pub revisions: Vec<MillingRevision>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MillingInputRowReq {
-    pub warehouse_id: i64,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub quantity_kg: f64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MillingOutputRowReq {
-    pub warehouse_id: i64,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub quantity_kg: f64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct StartMillingBatchRequest {
-    pub inputs: Vec<MillingInputRowReq>,
-    pub outputs: Option<Vec<MillingOutputRowReq>>,
-    pub remarks: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CompleteMillingBatchRequest {
-    pub batch_id: i64,
-    pub outputs: Vec<MillingOutputRowReq>,
-    pub remarks: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct EditMillingBatchRequest {
-    pub batch_id: i64,
-    pub inputs: Vec<MillingInputRowReq>,
-    pub outputs: Option<Vec<MillingOutputRowReq>>,
-    pub remarks: String,
-    pub reason: String,
-}
+pub use the_rice_core::models::{
+    CompleteMillingBatchRequest, EditMillingBatchRequest, MillingBatch, MillingInputItem,
+    MillingInputRowReq, MillingOutputItem, MillingOutputRowReq, MillingRevision,
+    StartMillingBatchRequest,
+};
 
 #[derive(Debug, Deserialize, Default)]
 pub struct ListMillingFilter {

@@ -230,6 +230,8 @@ pub fn ensure_daily_backup(conn: &Connection, backups_dir: &Path) -> AppResult<O
     Ok(Some(dest))
 }
 
+pub use the_rice_core::validation::{parse_date_exclusive_upper_bound, parse_date_lower_bound};
+
 /// Validate backup file is a readable SQLite DB containing core tables before restoring.
 pub fn validate_backup_file(path: &Path) -> AppResult<()> {
     if !path.exists() {
@@ -331,5 +333,16 @@ mod tests {
 
         drop(conn);
         let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_date_range_bounds() {
+        assert_eq!(parse_date_lower_bound("2026-12-31").unwrap(), "2026-12-31");
+        assert_eq!(
+            parse_date_exclusive_upper_bound("2026-12-31").unwrap(),
+            "2027-01-01"
+        );
+        assert!(parse_date_lower_bound("31-12-2026").is_err());
+        assert!(parse_date_exclusive_upper_bound("not-a-date").is_err());
     }
 }

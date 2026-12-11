@@ -1,6 +1,5 @@
 use chrono::Local;
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
@@ -8,74 +7,10 @@ use crate::error::{AppError, AppResult};
 use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Warehouse {
-    pub id: i64,
-    pub code: String,
-    pub name: String,
-    pub location: String,
-    pub capacity_tons: f64,
-    pub is_active: bool,
-    pub created_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpsertWarehouseRequest {
-    pub id: Option<i64>,
-    pub code: String,
-    pub name: String,
-    pub location: String,
-    pub capacity_tons: f64,
-    pub is_active: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct WarehouseStockRow {
-    pub warehouse_id: i64,
-    pub warehouse_name: String,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub total_kg: f64,
-    pub total_tons: f64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct StockMovement {
-    pub id: i64,
-    pub warehouse_id: i64,
-    pub warehouse_name_snapshot: String,
-    pub product_id: Option<i64>,
-    pub product_name_snapshot: String,
-    pub product_category_snapshot: String,
-    pub movement_type: String,
-    pub quantity_kg: f64,
-    pub reference_no: String,
-    pub note: String,
-    pub created_by: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AdjustStockRequest {
-    pub warehouse_id: i64,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub quantity_kg: f64, // positive = add, negative = subtract
-    pub note: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct TransferStockRequest {
-    pub from_warehouse_id: i64,
-    pub to_warehouse_id: i64,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub quantity_kg: f64, // must be > 0
-    pub note: String,
-}
+pub use the_rice_core::models::{
+    AdjustStockRequest, StockMovement, TransferStockRequest, UpsertWarehouseRequest, Warehouse,
+    WarehouseStockRow,
+};
 
 pub fn record_stock_movement(
     conn: &Connection,
@@ -245,33 +180,33 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
     })
 }
 
-#[tauri::command]
-pub fn get_warehouse_stock_summary(
-    state: State<AppState>,
+pub(crate) fn query_warehouse_stock_summary(
+    conn: &Connection,
     warehouse_id: Option<i64>,
 ) -> AppResult<Vec<WarehouseStockRow>> {
-    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
-        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_any_permission(&conn, &session, &["warehouse.view", "milling.view", "milling.create"])?;
-    }
     let sql = if warehouse_id.is_some() {
         "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                MAX(m.product_id), m.product_name_snapshot, MAX(m.product_category_snapshot),
+                m.product_id,
+                COALESCE(p.name, MAX(m.product_name_snapshot)),
+                COALESCE(p.category, MAX(m.product_category_snapshot)),
                 ROUND(SUM(m.quantity_kg), 2) AS total_kg
          FROM stock_movements m
          LEFT JOIN warehouses w ON w.id = m.warehouse_id
+         LEFT JOIN products p ON p.id = m.product_id
          WHERE m.warehouse_id = ?1
-         GROUP BY m.warehouse_id, m.product_name_snapshot
+         GROUP BY m.warehouse_id, COALESCE(CAST(m.product_id AS TEXT), 'name:' || m.product_name_snapshot)
          HAVING ABS(SUM(m.quantity_kg)) > 0.001
          ORDER BY m.warehouse_id ASC, total_kg DESC"
     } else {
         "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                MAX(m.product_id), m.product_name_snapshot, MAX(m.product_category_snapshot),
+                m.product_id,
+                COALESCE(p.name, MAX(m.product_name_snapshot)),
+                COALESCE(p.category, MAX(m.product_category_snapshot)),
                 ROUND(SUM(m.quantity_kg), 2) AS total_kg
          FROM stock_movements m
          LEFT JOIN warehouses w ON w.id = m.warehouse_id
-         GROUP BY m.warehouse_id, m.product_name_snapshot
+         LEFT JOIN products p ON p.id = m.product_id
+         GROUP BY m.warehouse_id, COALESCE(CAST(m.product_id AS TEXT), 'name:' || m.product_name_snapshot)
          HAVING ABS(SUM(m.quantity_kg)) > 0.001
          ORDER BY m.warehouse_id ASC, total_kg DESC"
     };
@@ -299,6 +234,19 @@ pub fn get_warehouse_stock_summary(
     };
 
     Ok(rows)
+}
+
+#[tauri::command]
+pub fn get_warehouse_stock_summary(
+    state: State<AppState>,
+    warehouse_id: Option<i64>,
+) -> AppResult<Vec<WarehouseStockRow>> {
+    let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(&conn, &session, &["warehouse.view", "milling.view", "milling.create"])?;
+    }
+    query_warehouse_stock_summary(&conn, warehouse_id)
 }
 
 #[tauri::command]
@@ -496,6 +444,78 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sum, 7500.0);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_warehouse_stock_summary_groups_by_product_id_after_rename() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_wh_rename_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        conn.execute(
+            "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+             VALUES ('WH01', 'โกดัง 1', '', 500, 1, '2026-01-01')",
+            [],
+        )
+        .unwrap();
+        let wh_id = conn.last_insert_rowid();
+
+        conn.execute(
+            "INSERT INTO products (code, name, category, default_price, default_price_unit, default_warehouse_id, is_active, created_at)
+             VALUES ('P001', 'ข้าวเปลือกหอมมะลิ 105', 'paddy', 15.0, 'kg', ?1, 1, '2026-01-01')",
+            params![wh_id],
+        )
+        .unwrap();
+        let prod_id = conn.last_insert_rowid();
+
+        record_stock_movement(
+            &conn,
+            wh_id,
+            "โกดัง 1",
+            Some(prod_id),
+            "ข้าวเปลือกหอมมะลิ 105",
+            "paddy",
+            "in",
+            10000.0,
+            "BUY-1",
+            "",
+            "admin",
+        )
+        .unwrap();
+
+        // Rename product in master table
+        conn.execute(
+            "UPDATE products SET name = 'ข้าวเปลือกหอมมะลิ 105 (คัดพิเศษ)' WHERE id = ?1",
+            params![prod_id],
+        )
+        .unwrap();
+
+        record_stock_movement(
+            &conn,
+            wh_id,
+            "โกดัง 1",
+            Some(prod_id),
+            "ข้าวเปลือกหอมมะลิ 105 (คัดพิเศษ)",
+            "paddy",
+            "out",
+            -2500.0,
+            "SELL-1",
+            "",
+            "admin",
+        )
+        .unwrap();
+
+        let rows = query_warehouse_stock_summary(&conn, Some(wh_id)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].product_id, Some(prod_id));
+        assert_eq!(rows[0].product_name, "ข้าวเปลือกหอมมะลิ 105 (คัดพิเศษ)");
+        assert_eq!(rows[0].total_kg, 7500.0);
 
         drop(conn);
         let _ = fs::remove_dir_all(tmp);

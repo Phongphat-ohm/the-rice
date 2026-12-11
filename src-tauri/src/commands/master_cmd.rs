@@ -1,6 +1,5 @@
 use chrono::Local;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
@@ -8,56 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Company {
-    pub id: i64,
-    pub code: String,
-    pub name: String,
-    pub phone: String,
-    pub address: String,
-    pub tax_id: String,
-    pub company_type: String,
-    pub is_active: bool,
-    pub created_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpsertCompanyRequest {
-    pub id: Option<i64>,
-    pub code: String,
-    pub name: String,
-    pub phone: String,
-    pub address: String,
-    pub tax_id: String,
-    pub company_type: String,
-    pub is_active: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Product {
-    pub id: i64,
-    pub code: String,
-    pub name: String,
-    pub category: String,
-    pub default_price: f64,
-    pub default_price_unit: String,
-    pub default_warehouse_id: Option<i64>,
-    pub default_warehouse_name: String,
-    pub is_active: bool,
-    pub created_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpsertProductRequest {
-    pub id: Option<i64>,
-    pub code: String,
-    pub name: String,
-    pub category: String,
-    pub default_price: f64,
-    pub default_price_unit: String,
-    pub default_warehouse_id: Option<i64>,
-    pub is_active: bool,
-}
+pub use the_rice_core::models::{Company, Product, UpsertCompanyRequest, UpsertProductRequest};
 
 #[tauri::command]
 pub fn list_companies(state: State<AppState>, active_only: bool) -> AppResult<Vec<Company>> {

@@ -1,120 +1,30 @@
 use chrono::Local;
 use rusqlite::{params, Connection, Row};
-use serde::{Deserialize, Serialize};
 use tauri::State;
+use the_rice_core::sync_rules::{
+    validate_payment_transition, validate_ticket_transition, PaymentStatus, TicketStatus,
+};
+use the_rice_core::validation::{
+    normalize_queue_code_query, validate_complete_ticket_request, validate_payment_method,
+    validate_transaction_type,
+};
 
 use crate::commands::warehouse_cmd::record_stock_movement;
-use crate::db::{next_queue_code, next_ticket_number, with_transaction, write_audit_log};
+use crate::db::{
+    next_queue_code, next_ticket_number, parse_date_exclusive_upper_bound, parse_date_lower_bound,
+    with_transaction, write_audit_log,
+};
 use crate::domain::calculator::{
     calculate_ticket, CalculationInput, MoneyDeductMode, PriceUnit, RoundingMode, WeightDeductMode,
 };
 use crate::error::{AppError, AppResult};
+use crate::security::auth::SessionUser;
 use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct WeighTicket {
-    pub id: i64,
-    pub ticket_no: String,
-    pub queue_code: String,
-    pub transaction_type: String,
-    pub status: String,
-    pub license_plate: String,
-    pub company_id: Option<i64>,
-    pub company_code: String,
-    pub company_name_snapshot: String,
-    pub product_id: Option<i64>,
-    pub product_code: String,
-    pub product_name_snapshot: String,
-    pub product_category_snapshot: String,
-    pub warehouse_id: Option<i64>,
-    pub warehouse_name_snapshot: String,
-    pub time_in: String,
-    pub time_out: Option<String>,
-    pub weight_deduct_value: f64,
-    pub weight_deduct_mode: String,
-    pub unit_price: f64,
-    pub price_unit: String,
-    pub money_deduct_value: f64,
-    pub money_deduct_mode: String,
-    pub weight_in: f64,
-    pub weight_out: f64,
-    pub net_weight: f64,
-    pub weight_deduct_amount: f64,
-    pub remaining_weight: f64,
-    pub gross_amount: f64,
-    pub money_deduct_amount: f64,
-    pub net_amount: f64,
-    pub remarks: String,
-    pub payment_status: String,
-    pub payment_method: String,
-    pub payment_reference: String,
-    pub paid_at: Option<String>,
-    pub paid_by: Option<String>,
-    pub void_reason: Option<String>,
-    pub voided_by: Option<String>,
-    pub voided_at: Option<String>,
-    pub created_by: String,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SavePendingTicketRequest {
-    pub transaction_type: String,
-    pub license_plate: String,
-    pub company_id: Option<i64>,
-    pub company_name: String,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub warehouse_id: Option<i64>,
-    pub warehouse_name: String,
-    pub time_in: Option<String>,
-    pub weight_in: f64,
-    pub unit_price: f64,
-    pub price_unit: String,
-    pub weight_deduct_value: f64,
-    pub weight_deduct_mode: String,
-    pub money_deduct_value: f64,
-    pub money_deduct_mode: String,
-    pub remarks: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CompleteTicketRequest {
-    pub ticket_id: Option<i64>,
-    pub transaction_type: String,
-    pub license_plate: String,
-    pub company_id: Option<i64>,
-    pub company_name: String,
-    pub product_id: Option<i64>,
-    pub product_name: String,
-    pub product_category: String,
-    pub warehouse_id: Option<i64>,
-    pub warehouse_name: String,
-    pub time_in: Option<String>,
-    pub time_out: Option<String>,
-    pub weight_in: f64,
-    pub weight_out: f64,
-    pub weight_deduct_value: f64,
-    pub weight_deduct_mode: String,
-    pub unit_price: f64,
-    pub price_unit: String,
-    pub money_deduct_value: f64,
-    pub money_deduct_mode: String,
-    pub remarks: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct TicketFilter {
-    pub date_from: Option<String>,
-    pub date_to: Option<String>,
-    pub transaction_type: Option<String>,
-    pub status: Option<String>,
-    pub search: Option<String>,
-    pub limit: Option<i64>,
-}
+pub use the_rice_core::models::{
+    CompleteTicketRequest, MarkPaidRequest, SavePendingTicketRequest, TicketFilter, WeighTicket,
+};
 
 fn map_ticket(r: &Row) -> rusqlite::Result<WeighTicket> {
     Ok(WeighTicket {
@@ -202,9 +112,7 @@ pub fn save_pending_ticket(
     state: State<AppState>,
     req: SavePendingTicketRequest,
 ) -> AppResult<WeighTicket> {
-    if req.transaction_type != "buy" && req.transaction_type != "sell" {
-        return Err(AppError::Validation("ประเภทรายการต้องเป็น buy หรือ sell".into()));
-    }
+    validate_transaction_type(&req.transaction_type)?;
     let perm = if req.transaction_type == "buy" {
         "buy.create"
     } else {
@@ -310,9 +218,7 @@ pub fn complete_ticket(
     state: State<AppState>,
     req: CompleteTicketRequest,
 ) -> AppResult<WeighTicket> {
-    if req.transaction_type != "buy" && req.transaction_type != "sell" {
-        return Err(AppError::Validation("ประเภทรายการต้องเป็น buy หรือ sell".into()));
-    }
+    let (wd_mode, p_unit, md_mode) = validate_complete_ticket_request(&req)?;
     let perm = if req.transaction_type == "buy" {
         "buy.create"
     } else {
@@ -324,16 +230,6 @@ pub fn complete_ticket(
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
         require_permission(&conn, &session, perm)?
     };
-    if req.license_plate.trim().is_empty() {
-        return Err(AppError::Validation("กรุณากรอกทะเบียนรถ".into()));
-    }
-    if req.company_name.trim().is_empty() || req.product_name.trim().is_empty() {
-        return Err(AppError::Validation("กรุณาเลือกบริษัทและสินค้า".into()));
-    }
-
-    let wd_mode = WeightDeductMode::from_str(&req.weight_deduct_mode)?;
-    let p_unit = PriceUnit::from_str(&req.price_unit)?;
-    let md_mode = MoneyDeductMode::from_str(&req.money_deduct_mode)?;
 
     with_transaction(&mut conn, &state.paths.logs_dir, "COMPLETE_TICKET", &user.username, |tx| {
         let rounding_mode = get_rounding_mode(tx);
@@ -366,9 +262,8 @@ pub fn complete_ticket(
 
         let id = if let Some(existing_id) = req.ticket_id {
             let before = load_ticket_by_id(tx, existing_id)?;
-            if before.status != "pending_out" {
-                return Err(AppError::Validation("รายการนี้ไม่ได้อยู่ในสถานะรอชั่งออก".into()));
-            }
+            let current_status = TicketStatus::from_str(&before.status)?;
+            validate_ticket_transition(current_status, TicketStatus::Completed)?;
 
             tx.execute(
                 "UPDATE weigh_tickets SET
@@ -569,6 +464,75 @@ pub fn list_pending_tickets(
     Ok(list)
 }
 
+pub(crate) fn build_list_tickets_query(
+    filter: &TicketFilter,
+) -> AppResult<(String, Vec<rusqlite::types::Value>)> {
+    let mut conditions = Vec::new();
+    let mut bound: Vec<rusqlite::types::Value> = Vec::new();
+
+    if let Some(df) = filter.date_from.as_deref().filter(|s| !s.trim().is_empty()) {
+        let lower = parse_date_lower_bound(df)?;
+        conditions.push(format!("t.created_at >= ?{}", bound.len() + 1));
+        bound.push(rusqlite::types::Value::Text(lower));
+    }
+    if let Some(dt) = filter.date_to.as_deref().filter(|s| !s.trim().is_empty()) {
+        let upper_excl = parse_date_exclusive_upper_bound(dt)?;
+        conditions.push(format!("t.created_at < ?{}", bound.len() + 1));
+        bound.push(rusqlite::types::Value::Text(upper_excl));
+    }
+    if let Some(tt) = filter
+        .transaction_type
+        .as_deref()
+        .filter(|s| *s == "buy" || *s == "sell")
+    {
+        conditions.push(format!("t.transaction_type = ?{}", bound.len() + 1));
+        bound.push(rusqlite::types::Value::Text(tt.to_string()));
+    }
+    if let Some(st) = filter
+        .status
+        .as_deref()
+        .filter(|s| *s == "pending_out" || *s == "completed" || *s == "voided")
+    {
+        conditions.push(format!("t.status = ?{}", bound.len() + 1));
+        bound.push(rusqlite::types::Value::Text(st.to_string()));
+    }
+    if let Some(q) = filter.search.as_deref().filter(|s| !s.trim().is_empty()) {
+        let like = format!("%{}%", q.trim());
+        let p = bound.len() + 1;
+        conditions.push(format!(
+            "(t.ticket_no LIKE ?{p} OR t.license_plate LIKE ?{p} OR t.company_name_snapshot LIKE ?{p} OR t.product_name_snapshot LIKE ?{p})"
+        ));
+        bound.push(rusqlite::types::Value::Text(like));
+    }
+
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    };
+    let limit = filter.limit.unwrap_or(500).clamp(1, 5000);
+    let offset = filter.offset.unwrap_or(0).max(0);
+    let lim_idx = bound.len() + 1;
+    let off_idx = bound.len() + 2;
+    bound.push(rusqlite::types::Value::Integer(limit));
+    bound.push(rusqlite::types::Value::Integer(offset));
+
+    let sql = format!(
+        "{TICKET_SELECT}{where_clause} ORDER BY t.created_at DESC LIMIT ?{lim_idx} OFFSET ?{off_idx}"
+    );
+    Ok((sql, bound))
+}
+
+pub(crate) fn query_tickets(conn: &Connection, filter: &TicketFilter) -> AppResult<Vec<WeighTicket>> {
+    let (sql, bound) = build_list_tickets_query(filter)?;
+    let mut stmt = conn.prepare(&sql)?;
+    let refs: Vec<&dyn rusqlite::ToSql> = bound.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+    let list = stmt
+        .query_map(refs.as_slice(), map_ticket)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(list)
+}
+
 #[tauri::command]
 pub fn list_tickets(state: State<AppState>, filter: TicketFilter) -> AppResult<Vec<WeighTicket>> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
@@ -592,51 +556,7 @@ pub fn list_tickets(state: State<AppState>, filter: TicketFilter) -> AppResult<V
             )?,
         };
     }
-    let mut conditions = Vec::new();
-    let mut bound: Vec<String> = Vec::new();
-
-    if let Some(df) = filter.date_from.filter(|s| !s.trim().is_empty()) {
-        conditions.push(format!("substr(t.created_at, 1, 10) >= ?{}", bound.len() + 1));
-        bound.push(df);
-    }
-    if let Some(dt) = filter.date_to.filter(|s| !s.trim().is_empty()) {
-        conditions.push(format!("substr(t.created_at, 1, 10) <= ?{}", bound.len() + 1));
-        bound.push(dt);
-    }
-    if let Some(tt) = filter.transaction_type.filter(|s| s == "buy" || s == "sell") {
-        conditions.push(format!("t.transaction_type = ?{}", bound.len() + 1));
-        bound.push(tt);
-    }
-    if let Some(st) = filter
-        .status
-        .filter(|s| s == "pending_out" || s == "completed" || s == "voided")
-    {
-        conditions.push(format!("t.status = ?{}", bound.len() + 1));
-        bound.push(st);
-    }
-    if let Some(q) = filter.search.filter(|s| !s.trim().is_empty()) {
-        let like = format!("%{}%", q.trim());
-        let p = bound.len() + 1;
-        conditions.push(format!(
-            "(t.ticket_no LIKE ?{p} OR t.license_plate LIKE ?{p} OR t.company_name_snapshot LIKE ?{p} OR t.product_name_snapshot LIKE ?{p})"
-        ));
-        bound.push(like);
-    }
-
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
-    let limit = filter.limit.unwrap_or(500).clamp(1, 5000);
-    let sql = format!("{TICKET_SELECT}{where_clause} ORDER BY t.created_at DESC LIMIT {limit}");
-
-    let mut stmt = conn.prepare(&sql)?;
-    let refs: Vec<&dyn rusqlite::ToSql> = bound.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
-    let list = stmt
-        .query_map(refs.as_slice(), map_ticket)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(list)
+    query_tickets(&conn, &filter)
 }
 
 #[tauri::command]
@@ -677,15 +597,7 @@ pub fn find_pending_by_code(
     }
 
     // Normalize numeric shorthand e.g. "1" -> "Q001"
-    let normalized_q = if raw.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(n) = raw.parse::<u32>() {
-            format!("Q{:03}", n)
-        } else {
-            raw.to_uppercase()
-        }
-    } else {
-        raw.to_uppercase()
-    };
+    let normalized_q = normalize_queue_code_query(raw);
 
     let res = if let Some(tt) = transaction_type.filter(|s| s == "buy" || s == "sell") {
         let sql = format!(
@@ -704,13 +616,6 @@ pub fn find_pending_by_code(
     };
 
     res.map_err(|_| AppError::NotFound(format!("ไม่พบรถค้างชั่งสำหรับรหัส \"{raw}\"")))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MarkPaidRequest {
-    pub ticket_id: i64,
-    pub payment_method: String, // "cash" | "transfer" | "cheque"
-    pub payment_reference: String,
 }
 
 #[tauri::command]
@@ -732,15 +637,7 @@ pub fn find_completed_by_code(state: State<AppState>, code: String) -> AppResult
         return Err(AppError::Validation("กรุณากรอกรหัสบิล เลขคิว หรือทะเบียนรถ".into()));
     }
 
-    let normalized_q = if raw.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(n) = raw.parse::<u32>() {
-            format!("Q{:03}", n)
-        } else {
-            raw.to_uppercase()
-        }
-    } else {
-        raw.to_uppercase()
-    };
+    let normalized_q = normalize_queue_code_query(raw);
 
     let sql = format!(
         "{TICKET_SELECT} WHERE t.status = 'completed'
@@ -768,24 +665,14 @@ pub fn mark_ticket_paid(
         require_permission(&conn, &session, "payments.pay")?
     };
 
-    if req.payment_method != "cash"
-        && req.payment_method != "transfer"
-        && req.payment_method != "cheque"
-    {
-        return Err(AppError::Validation("กรุณาเลือกวิธีชำระเงินให้ถูกต้อง".into()));
-    }
+    validate_payment_method(&req.payment_method)?;
 
     with_transaction(&mut conn, &state.paths.logs_dir, "MARK_TICKET_PAID", &user.username, |tx| {
         let before = load_ticket_by_id(tx, req.ticket_id)?;
 
-        if before.status != "completed" {
-            return Err(AppError::Validation(
-                "สามารถทำรายการจ่าย/รับเงินได้เฉพาะบิลที่ชั่งออกสำเร็จแล้วเท่านั้น".into(),
-            ));
-        }
-        if before.payment_status == "paid" {
-            return Err(AppError::Validation("บิลนี้ทำรายการจ่าย/รับเงินไปแล้ว".into()));
-        }
+        let current_status = TicketStatus::from_str(&before.status)?;
+        let current_payment = PaymentStatus::from_str(&before.payment_status)?;
+        validate_payment_transition(current_status, current_payment, PaymentStatus::Paid, false)?;
 
         let now = Local::now().to_rfc3339();
         tx.execute(
@@ -821,8 +708,87 @@ pub fn mark_ticket_paid(
     })
 }
 
+pub(crate) fn void_ticket_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    admin: &SessionUser,
+    ticket_id: i64,
+    trimmed_reason: &str,
+    confirm_paid_void: bool,
+) -> AppResult<WeighTicket> {
+    let before = load_ticket_by_id(tx, ticket_id)?;
+    let current_status = TicketStatus::from_str(&before.status)?;
+    let current_payment = PaymentStatus::from_str(&before.payment_status)?;
+    validate_ticket_transition(current_status, TicketStatus::Voided)?;
+    let was_paid = current_payment == PaymentStatus::Paid;
+    validate_payment_transition(
+        current_status,
+        current_payment,
+        PaymentStatus::Voided,
+        confirm_paid_void,
+    )?;
+
+    let now = Local::now().to_rfc3339();
+    tx.execute(
+        "UPDATE weigh_tickets
+         SET status = 'voided',
+             payment_status = 'voided',
+             void_reason = ?1,
+             voided_by = ?2,
+             voided_at = ?3,
+             updated_at = ?3
+         WHERE id = ?4",
+        params![trimmed_reason, admin.full_name, now, ticket_id],
+    )?;
+
+    if before.status == "completed" {
+        if let Some(wh_id) = before.warehouse_id {
+            let reverse_qty = if before.transaction_type == "buy" {
+                -before.remaining_weight
+            } else {
+                before.remaining_weight
+            };
+            record_stock_movement(
+                tx,
+                wh_id,
+                &before.warehouse_name_snapshot,
+                before.product_id,
+                &before.product_name_snapshot,
+                &before.product_category_snapshot,
+                "void_reversal",
+                reverse_qty,
+                &before.ticket_no,
+                &format!("คืนยอดสต็อกจากการยกเลิกบิล: {trimmed_reason}"),
+                &admin.full_name,
+            )?;
+        }
+    }
+
+    let after = load_ticket_by_id(tx, ticket_id)?;
+    let audit_action = if was_paid {
+        "VOID_PAID_TICKET"
+    } else {
+        "VOID_TICKET"
+    };
+    write_audit_log(
+        tx,
+        admin,
+        audit_action,
+        "weigh_ticket",
+        &after.ticket_no,
+        serde_json::to_string(&before).ok(),
+        serde_json::to_string(&after).ok(),
+    )?;
+
+    Ok(after)
+}
+
 #[tauri::command]
-pub fn void_ticket(state: State<AppState>, ticket_id: i64, reason: String) -> AppResult<WeighTicket> {
+pub fn void_ticket(
+    state: State<AppState>,
+    ticket_id: i64,
+    reason: String,
+    confirm_paid_void: Option<bool>,
+) -> AppResult<WeighTicket> {
     let trimmed = reason.trim();
     if trimmed.is_empty() {
         return Err(AppError::Validation("กรุณาระบุเหตุผลในการยกเลิกเอกสาร".into()));
@@ -840,54 +806,183 @@ pub fn void_ticket(state: State<AppState>, ticket_id: i64, reason: String) -> Ap
         require_permission(&conn, &session, perm)?
     };
 
+    let confirmed = confirm_paid_void.unwrap_or(false);
     with_transaction(&mut conn, &state.paths.logs_dir, "VOID_TICKET", &admin.username, |tx| {
-        let before = load_ticket_by_id(tx, ticket_id)?;
-        if before.status == "voided" {
-            return Err(AppError::Validation("เอกสารนี้ถูกยกเลิกไปแล้ว".into()));
-        }
-
-        let now = Local::now().to_rfc3339();
-        tx.execute(
-            "UPDATE weigh_tickets
-             SET status = 'voided', void_reason = ?1, voided_by = ?2, voided_at = ?3, updated_at = ?3
-             WHERE id = ?4",
-            params![trimmed, admin.full_name, now, ticket_id],
-        )?;
-
-        if before.status == "completed" {
-            if let Some(wh_id) = before.warehouse_id {
-                let reverse_qty = if before.transaction_type == "buy" {
-                    -before.remaining_weight
-                } else {
-                    before.remaining_weight
-                };
-                record_stock_movement(
-                    tx,
-                    wh_id,
-                    &before.warehouse_name_snapshot,
-                    before.product_id,
-                    &before.product_name_snapshot,
-                    &before.product_category_snapshot,
-                    "void_reversal",
-                    reverse_qty,
-                    &before.ticket_no,
-                    &format!("คืนยอดสต็อกจากการยกเลิกบิล: {trimmed}"),
-                    &admin.full_name,
-                )?;
-            }
-        }
-
-        let after = load_ticket_by_id(tx, ticket_id)?;
-        write_audit_log(
-            tx,
-            &admin,
-            "VOID_TICKET",
-            "weigh_ticket",
-            &after.ticket_no,
-            serde_json::to_string(&before).ok(),
-            serde_json::to_string(&after).ok(),
-        )?;
-
-        Ok(after)
+        void_ticket_in_tx(tx, &admin, ticket_id, trimmed, confirmed)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{open_connection, AppPaths};
+    use std::env;
+    use std::fs;
+
+    fn test_admin() -> SessionUser {
+        SessionUser {
+            id: 1,
+            username: "admin".into(),
+            full_name: "ผู้ดูแลระบบ".into(),
+            role: "admin".into(),
+            role_id: 1,
+            role_code: "super_admin".into(),
+            role_name: "ผู้ดูแลระบบสูงสุด".into(),
+            is_super_admin: true,
+            permissions: vec![],
+            must_change_password: false,
+        }
+    }
+
+    #[test]
+    fn test_complete_ticket_requires_warehouse_id() {
+        let req = CompleteTicketRequest {
+            ticket_id: None,
+            transaction_type: "buy".into(),
+            license_plate: "80-1234".into(),
+            company_id: None,
+            company_name: "ชาวนา".into(),
+            product_id: None,
+            product_name: "ข้าวเปลือก".into(),
+            product_category: "paddy".into(),
+            warehouse_id: None,
+            warehouse_name: "".into(),
+            time_in: None,
+            time_out: None,
+            weight_in: 10000.0,
+            weight_out: 4000.0,
+            weight_deduct_value: 0.0,
+            weight_deduct_mode: "percent".into(),
+            unit_price: 15.0,
+            price_unit: "kg".into(),
+            money_deduct_value: 0.0,
+            money_deduct_mode: "flat".into(),
+            remarks: "".into(),
+        };
+
+        let err = validate_complete_ticket_request(&req).unwrap_err();
+        assert!(matches!(err, the_rice_core::error::CoreError::Validation(_)));
+    }
+
+    #[test]
+    fn test_void_paid_ticket_requires_confirmation_and_updates_payment_status() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_void_paid_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let mut conn = open_connection(&paths.db_path).unwrap();
+
+        conn.execute(
+            "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+             VALUES ('WH01', 'โกดัง 1', '', 500, 1, '2026-01-01')",
+            [],
+        )
+        .unwrap();
+        let wh_id = conn.last_insert_rowid();
+
+        conn.execute(
+            "INSERT INTO weigh_tickets (
+                ticket_no, transaction_type, status, license_plate,
+                company_name_snapshot, product_name_snapshot, warehouse_id, warehouse_name_snapshot,
+                time_in, remaining_weight, net_amount, payment_status, created_by, created_at, updated_at
+            ) VALUES (
+                'BUY-256912-0001', 'buy', 'completed', '80-1234',
+                'ชาวนา', 'ข้าวเปลือก', ?1, 'โกดัง 1',
+                '2026-12-01T09:00:00+07:00', 5000.0, 75000.0, 'paid', 'admin',
+                '2026-12-01T09:00:00+07:00', '2026-12-01T09:00:00+07:00'
+            )",
+            params![wh_id],
+        )
+        .unwrap();
+        let ticket_id = conn.last_insert_rowid();
+        let admin = test_admin();
+
+        // Without confirm_paid_void, voiding a paid ticket must fail
+        let blocked = with_transaction(&mut conn, &paths.logs_dir, "VOID_TICKET", "admin", |tx| {
+            void_ticket_in_tx(tx, &admin, ticket_id, "กรอกราคาผิด", false)
+        });
+        assert!(matches!(blocked, Err(AppError::Validation(_))));
+
+        // With confirm_paid_void = true, voiding succeeds and sets payment_status = 'voided'
+        let voided = with_transaction(&mut conn, &paths.logs_dir, "VOID_TICKET", "admin", |tx| {
+            void_ticket_in_tx(tx, &admin, ticket_id, "คืนเงินสดเรียบร้อย", true)
+        })
+        .unwrap();
+        assert_eq!(voided.status, "voided");
+        assert_eq!(voided.payment_status, "voided");
+
+        let audit_action: String = conn
+            .query_row(
+                "SELECT action FROM audit_logs WHERE entity_id = 'BUY-256912-0001' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audit_action, "VOID_PAID_TICKET");
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_list_tickets_uses_index_and_pagination() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_ticket_idx_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        for i in 1..=5 {
+            conn.execute(
+                "INSERT INTO weigh_tickets (
+                    ticket_no, transaction_type, status, license_plate,
+                    company_name_snapshot, product_name_snapshot, time_in,
+                    created_by, created_at, updated_at
+                ) VALUES (?1, 'buy', 'completed', '80-1234', 'ชาวนา', 'ข้าวเปลือก', ?2, 'admin', ?2, ?2)",
+                params![
+                    format!("BUY-256912-{i:04}"),
+                    format!("2026-12-0{i}T10:00:00+07:00"),
+                ],
+            )
+            .unwrap();
+        }
+
+        let filter = TicketFilter {
+            date_from: Some("2026-12-01".into()),
+            date_to: Some("2026-12-05".into()),
+            transaction_type: Some("buy".into()),
+            status: Some("completed".into()),
+            search: None,
+            limit: Some(2),
+            offset: Some(2),
+        };
+
+        // Verify EXPLAIN QUERY PLAN uses idx_tickets_type_date
+        let (sql, bound) = build_list_tickets_query(&filter).unwrap();
+        let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
+        let mut stmt = conn.prepare(&explain_sql).unwrap();
+        let refs: Vec<&dyn rusqlite::ToSql> =
+            bound.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let plan_lines: Vec<String> = stmt
+            .query_map(refs.as_slice(), |r| r.get::<_, String>(3))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert!(
+            plan_lines.iter().any(|l| l.contains("idx_tickets_type_date")),
+            "Expected idx_tickets_type_date in plan, got: {plan_lines:?}"
+        );
+
+        // Verify offset/limit pagination
+        let page2 = query_tickets(&conn, &filter).unwrap();
+        assert_eq!(page2.len(), 2);
+        assert_eq!(page2[0].ticket_no, "BUY-256912-0003");
+        assert_eq!(page2[1].ticket_no, "BUY-256912-0002");
+
+        drop(stmt);
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
 }

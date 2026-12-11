@@ -6,6 +6,7 @@ dist/
 dist-ssr/
 
 # Rust / Tauri build artifacts
+target/
 src-tauri/target/
 
 # Local databases & runtime data

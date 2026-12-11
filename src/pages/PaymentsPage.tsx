@@ -79,7 +79,8 @@ export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
     () =>
       tickets.filter(
         (t) =>
-          t.payment_status !== "paid" &&
+          t.status === "completed" &&
+          t.payment_status === "unpaid" &&
           (!typeFilter || t.transaction_type === typeFilter)
       ),
     [tickets, typeFilter]
@@ -89,6 +90,7 @@ export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
     () =>
       tickets.filter(
         (t) =>
+          t.status === "completed" &&
           t.payment_status === "paid" &&
           (!typeFilter || t.transaction_type === typeFilter)
       ),
@@ -104,6 +106,9 @@ export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
     let paidCnt = 0;
 
     for (const t of tickets) {
+      if (t.status !== "completed" || t.payment_status === "voided") {
+        continue;
+      }
       if (t.payment_status === "paid") {
         paidAmt += t.net_amount;
         paidCnt += 1;

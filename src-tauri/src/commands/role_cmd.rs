@@ -1,6 +1,5 @@
 use chrono::Local;
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
@@ -12,35 +11,7 @@ use crate::security::rbac::{
 };
 use crate::state::AppState;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct RoleInfo {
-    pub id: i64,
-    pub code: String,
-    pub name: String,
-    pub description: String,
-    pub is_system: bool,
-    pub is_super_admin: bool,
-    pub user_count: i64,
-    pub permissions: Vec<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateRoleRequest {
-    pub code: String,
-    pub name: String,
-    pub description: String,
-    pub permissions: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateRoleRequest {
-    pub id: i64,
-    pub name: String,
-    pub description: String,
-    pub permissions: Vec<String>,
-}
+pub use the_rice_core::models::{CreateRoleRequest, RoleInfo, UpdateRoleRequest};
 
 fn load_role_by_id(conn: &Connection, role_id: i64) -> AppResult<RoleInfo> {
     let (id, code, name, description, is_system, is_super_admin, created_at, updated_at, user_count): (

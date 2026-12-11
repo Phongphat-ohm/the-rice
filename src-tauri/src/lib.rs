@@ -83,6 +83,7 @@ pub fn run() {
             ticket_cmd::void_ticket,
             report_cmd::get_dashboard_summary,
             report_cmd::get_report_summary,
+            system_cmd::get_public_branding,
             system_cmd::get_settings,
             system_cmd::update_settings,
             system_cmd::list_audit_logs,

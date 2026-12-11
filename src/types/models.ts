@@ -191,7 +191,7 @@ export interface WeighTicket {
   money_deduct_amount: number;
   net_amount: number;
   remarks: string;
-  payment_status: "unpaid" | "paid";
+  payment_status: "unpaid" | "paid" | "voided";
   payment_method: "" | "cash" | "transfer" | "cheque";
   payment_reference: string;
   paid_at: string | null;
@@ -236,6 +236,10 @@ export interface ReportSummary {
   by_product: GroupSummaryRow[];
   by_company: GroupSummaryRow[];
   by_day: GroupSummaryRow[];
+}
+
+export interface PublicBranding {
+  mill_name: string;
 }
 
 export interface AppSettings {

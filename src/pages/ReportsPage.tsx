@@ -61,14 +61,38 @@ export function ReportsPage({ user }: { user: SessionUser }) {
   }, []);
 
   const buildRowsForExport = async () => {
-    const tickets = await api.listTickets({
-      date_from: dateFrom,
-      date_to: dateTo,
-      transaction_type: txType || null,
-      status: "completed",
-      limit: 5000,
-    });
-    return tickets.map((t) => ({
+    const pageSize = 2000;
+    const maxRows = 100_000;
+    const allTickets: Awaited<ReturnType<typeof api.listTickets>> = [];
+    let offset = 0;
+    let truncated = false;
+
+    while (allTickets.length < maxRows) {
+      const batch = await api.listTickets({
+        date_from: dateFrom,
+        date_to: dateTo,
+        transaction_type: txType || null,
+        status: "completed",
+        limit: pageSize,
+        offset,
+      });
+      allTickets.push(...batch);
+      if (batch.length < pageSize) {
+        break;
+      }
+      offset += batch.length;
+      if (allTickets.length >= maxRows) {
+        truncated = true;
+      }
+    }
+
+    if (truncated) {
+      void swal.toastError(
+        `ข้อมูลในช่วงวันที่นี้มีมากกว่า ${maxRows.toLocaleString("th-TH")} รายการ ระบบส่งออกสูงสุด ${maxRows.toLocaleString("th-TH")} รายการแรก`
+      );
+    }
+
+    return allTickets.map((t) => ({
       "1. เลขที่": t.ticket_no,
       "ประเภท": t.transaction_type === "buy" ? "รับซื้อ" : "ขายออก",
       "2. ทะเบียนรถ": t.license_plate,
