@@ -1,0 +1,60 @@
+import type { SessionUser } from "../types/models";
+
+export const TAB_PERMISSION_MAP: Record<string, string | string[] | null> = {
+  dashboard: "dashboard.view",
+  buy: "buy.view",
+  sell: "sell.view",
+  payments: "payments.view",
+  milling: "milling.view",
+  warehouse: "warehouse.view",
+  products: "products.view",
+  companies: "companies.view",
+  reports: "reports.view",
+  access: ["settings.users", "settings.roles"],
+  settings: null, // Everyone can access Settings (at minimum "Change Password")
+};
+
+const TAB_FALLBACK_ORDER = [
+  "dashboard",
+  "buy",
+  "sell",
+  "payments",
+  "milling",
+  "warehouse",
+  "products",
+  "companies",
+  "reports",
+  "access",
+  "settings",
+];
+
+export function hasPermission(user: SessionUser | null | undefined, permission: string): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  return Array.isArray(user.permissions) && user.permissions.includes(permission);
+}
+
+export function hasAnyPermission(
+  user: SessionUser | null | undefined,
+  permissions: string[]
+): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  if (!Array.isArray(user.permissions)) return false;
+  return permissions.some((p) => user.permissions.includes(p));
+}
+
+export function canAccessTab(user: SessionUser | null | undefined, tabId: string): boolean {
+  if (!user) return false;
+  const required = TAB_PERMISSION_MAP[tabId];
+  if (!required) return true;
+  if (Array.isArray(required)) return hasAnyPermission(user, required);
+  return hasPermission(user, required);
+}
+
+export function getFirstAllowedTab(user: SessionUser | null | undefined): string {
+  for (const tab of TAB_FALLBACK_ORDER) {
+    if (canAccessTab(user, tab)) return tab;
+  }
+  return "settings";
+}

@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 interface Props {
@@ -53,7 +54,7 @@ export function Modal({
     onSubmit?.();
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-xs animate-in fade-in duration-150"
       onMouseDown={(e) => {
@@ -92,6 +93,7 @@ export function Modal({
           </div>
         )}
       </form>
-    </div>
+    </div>,
+    document.body
   );
 }

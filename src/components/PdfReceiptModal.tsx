@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { Banknote, CheckCircle2, Download, ExternalLink, FileText, X } from "lucide-react";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime } from "../lib/format";
 import { generateReceiptPdfBytes } from "../lib/pdfReceipt";
 import { swal } from "../lib/swal";
-import type { AppSettings, PaperSize, WeighTicket } from "../types/models";
+import type { AppSettings, PaperSize, SessionUser, WeighTicket } from "../types/models";
 import { PageLoader, Spinner } from "./Loading";
 
 interface Props {
   ticket: WeighTicket;
   settings: AppSettings;
+  user?: SessionUser | null;
   justPaid?: boolean;
   onTicketUpdated?: (updated: WeighTicket) => void;
   onClose: () => void;
@@ -18,6 +20,7 @@ interface Props {
 export function PdfReceiptModal({
   ticket: initialTicket,
   settings,
+  user,
   justPaid = false,
   onTicketUpdated,
   onClose,
@@ -179,7 +182,10 @@ export function PdfReceiptModal({
   }, [onClose, generating, saving, pdfBytes, paperSize, ticket.ticket_no]);
 
   const isBuy = ticket.transaction_type === "buy";
-  const canQuickPay = ticket.status === "completed" && ticket.payment_status === "unpaid";
+  const canQuickPay =
+    ticket.status === "completed" &&
+    ticket.payment_status === "unpaid" &&
+    hasPermission(user, "payments.pay");
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">

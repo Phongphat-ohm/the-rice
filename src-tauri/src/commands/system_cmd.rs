@@ -6,12 +6,14 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::State;
 
+use crate::db::migrations::run_migrations;
 use crate::db::{
     open_connection, perform_online_backup, validate_backup_file, with_transaction, write_audit_log,
 };
 use crate::domain::scale::ScaleReading;
 use crate::error::{AppError, AppResult};
-use crate::security::auth::{require_admin, require_auth, verify_password};
+use crate::security::auth::{require_auth, verify_password};
+use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -135,11 +137,6 @@ pub fn update_settings(
     state: State<AppState>,
     req: UpdateSettingsRequest,
 ) -> AppResult<AppSettings> {
-    let admin = {
-        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_admin(&session)?
-    };
-
     let buy_prefix = req.buy_prefix.trim().to_uppercase();
     let sell_prefix = req.sell_prefix.trim().to_uppercase();
     if buy_prefix.is_empty() || sell_prefix.is_empty() {
@@ -148,6 +145,10 @@ pub fn update_settings(
 
     {
         let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let admin = {
+            let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+            require_permission(&conn, &session, "settings.general")?
+        };
         let auto_open_str = if req.auto_open_queue_slip { "true" } else { "false" };
         let manual_sig_str = if req.allow_manual_signer_edit { "true" } else { "false" };
         let pairs = [
@@ -185,10 +186,11 @@ pub fn update_settings(
 
 #[tauri::command]
 pub fn list_audit_logs(state: State<AppState>, limit: Option<i64>) -> AppResult<Vec<AuditLogEntry>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_admin(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "settings.audit")?;
+    }
     let lim = limit.unwrap_or(200).clamp(1, 1000);
     let mut stmt = conn.prepare(
         "SELECT id, user_id, username, action, entity_type, entity_id, before_json, after_json, created_at
@@ -215,10 +217,11 @@ pub fn list_audit_logs(state: State<AppState>, limit: Option<i64>) -> AppResult<
 
 #[tauri::command]
 pub fn list_error_logs(state: State<AppState>, limit: Option<i64>) -> AppResult<Vec<ErrorLogEntry>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_admin(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "settings.errors")?;
+    }
     let lim = limit.unwrap_or(200).clamp(1, 1000);
     let mut stmt = conn.prepare(
         "SELECT id, operation, username, error_message, context, created_at
@@ -242,15 +245,14 @@ pub fn list_error_logs(state: State<AppState>, limit: Option<i64>) -> AppResult<
 
 #[tauri::command]
 pub fn create_backup(state: State<AppState>) -> AppResult<BackupFileInfo> {
-    let admin = {
-        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_admin(&session)?
-    };
-
     let filename = format!("therice_manual_{}.db", Local::now().format("%Y%m%d_%H%M%S"));
     let dest = state.paths.backups_dir.join(&filename);
 
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let admin = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "settings.backup")?
+    };
     perform_online_backup(&conn, &dest)?;
     write_audit_log(
         &conn,
@@ -273,8 +275,11 @@ pub fn create_backup(state: State<AppState>) -> AppResult<BackupFileInfo> {
 
 #[tauri::command]
 pub fn list_backups(state: State<AppState>) -> AppResult<Vec<BackupFileInfo>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_admin(&session)?;
+    {
+        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "settings.backup")?;
+    }
 
     let mut list = Vec::new();
     for entry in fs::read_dir(&state.paths.backups_dir)? {
@@ -302,15 +307,14 @@ pub fn list_backups(state: State<AppState>) -> AppResult<Vec<BackupFileInfo>> {
 
 #[tauri::command]
 pub fn restore_backup(state: State<AppState>, backup_path: String) -> AppResult<String> {
+    let mut conn_guard = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     let admin = {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_admin(&session)?
+        require_permission(&conn_guard, &session, "settings.backup")?
     };
 
     let src_path = PathBuf::from(&backup_path);
     validate_backup_file(&src_path)?;
-
-    let mut conn_guard = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
 
     let safety_name = format!(
         "therice_prerestore_{}.db",
@@ -358,8 +362,22 @@ pub fn save_export_file(
     filename: String,
     bytes: Vec<u8>,
 ) -> AppResult<String> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
+    {
+        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(
+            &conn,
+            &session,
+            &[
+                "dashboard.view",
+                "buy.view",
+                "sell.view",
+                "payments.view",
+                "milling.view",
+                "reports.export",
+            ],
+        )?;
+    }
 
     // Sanitize filename to prevent path traversal
     let safe_name = std::path::Path::new(&filename)
@@ -412,18 +430,18 @@ pub fn reset_system(
         return Err(AppError::Validation("โหมดการคืนค่าไม่ถูกต้อง".into()));
     }
 
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Internal("DB lock error".into()))?;
+
     let admin = {
         let session = state
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_admin(&session)?
+        require_permission(&conn, &session, "settings.reset")?
     };
-
-    let mut conn = state
-        .db
-        .lock()
-        .map_err(|_| AppError::Internal("DB lock error".into()))?;
 
     let current_hash: String = conn.query_row(
         "SELECT password_hash FROM users WHERE id = ?1",
@@ -445,6 +463,10 @@ pub fn reset_system(
         if mode == "transactions_only" {
             tx.execute_batch(
                 "
+                DELETE FROM milling_revisions;
+                DELETE FROM milling_outputs;
+                DELETE FROM milling_inputs;
+                DELETE FROM milling_batches;
                 DELETE FROM stock_movements;
                 DELETE FROM weigh_tickets;
                 DELETE FROM doc_sequences;
@@ -463,6 +485,10 @@ pub fn reset_system(
         } else {
             tx.execute_batch(
                 "
+                DELETE FROM milling_revisions;
+                DELETE FROM milling_outputs;
+                DELETE FROM milling_inputs;
+                DELETE FROM milling_batches;
                 DELETE FROM stock_movements;
                 DELETE FROM weigh_tickets;
                 DELETE FROM doc_sequences;
@@ -472,7 +498,10 @@ pub fn reset_system(
                 DELETE FROM warehouses;
                 DELETE FROM audit_logs;
                 DELETE FROM error_logs;
+                DELETE FROM user_permission_overrides;
                 DELETE FROM users;
+                DELETE FROM role_permissions;
+                DELETE FROM roles;
                 DELETE FROM app_settings;
                 ",
             )?;
@@ -481,6 +510,8 @@ pub fn reset_system(
     })?;
 
     if mode == "factory_reset" {
+        // Re-seed default system roles so SetupWizardPage can create the initial super_admin
+        run_migrations(&conn)?;
         let mut session = state
             .session
             .lock()

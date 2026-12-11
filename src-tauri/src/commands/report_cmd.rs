@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::error::{AppError, AppResult};
-use crate::security::auth::require_auth;
+use crate::security::rbac::require_permission;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -53,11 +53,12 @@ pub struct ReportSummary {
 
 #[tauri::command]
 pub fn get_dashboard_summary(state: State<AppState>) -> AppResult<DashboardSummary> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let today = Local::now().format("%Y-%m-%d").to_string();
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "dashboard.view")?;
+    }
 
     let (today_buy_count, today_buy_weight, today_buy_amount): (i64, f64, f64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)
@@ -95,10 +96,11 @@ pub fn get_dashboard_summary(state: State<AppState>) -> AppResult<DashboardSumma
 
 #[tauri::command]
 pub fn get_report_summary(state: State<AppState>, filter: ReportFilter) -> AppResult<ReportSummary> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "reports.view")?;
+    }
 
     let (buy_count, buy_remaining_weight, buy_net_amount): (i64, f64, f64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(remaining_weight), 0), COALESCE(SUM(net_amount), 0)

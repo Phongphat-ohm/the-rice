@@ -123,15 +123,10 @@ pub fn next_ticket_number(conn: &Connection, transaction_type: &str) -> AppResul
     let thai_year = now.year() + 543;
     let year_month = format!("{:04}{:02}", thai_year, now.month());
 
-    let prefix_key = if transaction_type == "sell" {
-        "sell_prefix"
-    } else {
-        "buy_prefix"
-    };
-    let default_prefix = if transaction_type == "sell" {
-        "SELL"
-    } else {
-        "BUY"
+    let (prefix_key, default_prefix) = match transaction_type {
+        "sell" => ("sell_prefix", "SELL"),
+        "mill" => ("mill_prefix", "MILL"),
+        _ => ("buy_prefix", "BUY"),
     };
 
     let prefix: String = conn

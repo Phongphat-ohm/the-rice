@@ -1,4 +1,5 @@
 export type UserRole = "admin" | "operator";
+export type OverrideEffect = "grant" | "deny";
 export type TransactionType = "buy" | "sell";
 export type TicketStatus = "pending_out" | "completed" | "voided";
 export type WeightDeductMode = "percent" | "kg";
@@ -12,11 +13,57 @@ export interface SetupStatus {
   is_initialized: boolean;
 }
 
+export interface PermissionDef {
+  key: string;
+  group: string;
+  group_label: string;
+  label: string;
+  description: string;
+  default_operator: boolean;
+}
+
+export interface UserPermissionOverride {
+  permission_key: string;
+  effect: OverrideEffect;
+}
+
+export interface RoleInfo {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  is_system: boolean;
+  is_super_admin: boolean;
+  user_count: number;
+  permissions: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateRoleRequest {
+  code: string;
+  name: string;
+  description: string;
+  permissions: string[];
+}
+
+export interface UpdateRoleRequest {
+  id: number;
+  name: string;
+  description: string;
+  permissions: string[];
+}
+
 export interface SessionUser {
   id: number;
   username: string;
   full_name: string;
   role: UserRole;
+  role_id: number;
+  role_code: string;
+  role_name: string;
+  is_super_admin: boolean;
+  permissions: string[];
   must_change_password: boolean;
 }
 
@@ -25,9 +72,30 @@ export interface UserInfo {
   username: string;
   full_name: string;
   role: UserRole;
+  role_id: number;
+  role_code: string;
+  role_name: string;
+  is_super_admin: boolean;
   is_active: boolean;
   must_change_password: boolean;
+  overrides: UserPermissionOverride[];
   created_at: string;
+}
+
+export interface CreateUserRequest {
+  username: string;
+  password: string;
+  full_name: string;
+  role_id: number;
+  overrides?: UserPermissionOverride[];
+}
+
+export interface UpdateUserRequest {
+  id: number;
+  full_name: string;
+  role_id: number;
+  is_active: boolean;
+  overrides: UserPermissionOverride[];
 }
 
 export interface Company {
@@ -215,4 +283,92 @@ export interface BackupFileInfo {
   full_path: string;
   size_bytes: number;
   modified_at: string;
+}
+
+export type MillingStatus = "in_progress" | "completed" | "voided";
+
+export interface MillingInputItem {
+  id: number;
+  batch_id: number;
+  warehouse_id: number;
+  warehouse_name_snapshot: string;
+  product_id: number | null;
+  product_name_snapshot: string;
+  product_category_snapshot: string;
+  quantity_kg: number;
+}
+
+export interface MillingOutputItem {
+  id: number;
+  batch_id: number;
+  warehouse_id: number;
+  warehouse_name_snapshot: string;
+  product_id: number | null;
+  product_name_snapshot: string;
+  product_category_snapshot: string;
+  quantity_kg: number;
+  yield_percent: number;
+}
+
+export interface MillingRevision {
+  id: number;
+  batch_id: number;
+  revision_no: number;
+  reason: string;
+  summary_note: string;
+  edited_by: string;
+  edited_at: string;
+}
+
+export interface MillingBatch {
+  id: number;
+  batch_no: string;
+  status: MillingStatus;
+  started_at: string;
+  completed_at: string | null;
+  total_input_kg: number;
+  total_output_kg: number;
+  milled_rice_kg: number;
+  loss_kg: number;
+  loss_percent: number;
+  yield_percent: number;
+  milled_rice_percent: number;
+  remarks: string;
+  void_reason: string | null;
+  voided_by: string | null;
+  voided_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  inputs: MillingInputItem[];
+  outputs: MillingOutputItem[];
+  revisions: MillingRevision[];
+}
+
+export interface MillingLinePayload {
+  warehouse_id: number;
+  product_id: number | null;
+  product_name: string;
+  product_category: string;
+  quantity_kg: number;
+}
+
+export interface StartMillingBatchRequest {
+  inputs: MillingLinePayload[];
+  outputs?: MillingLinePayload[] | null;
+  remarks: string;
+}
+
+export interface CompleteMillingBatchRequest {
+  batch_id: number;
+  outputs: MillingLinePayload[];
+  remarks?: string | null;
+}
+
+export interface EditMillingBatchRequest {
+  batch_id: number;
+  inputs: MillingLinePayload[];
+  outputs?: MillingLinePayload[] | null;
+  remarks: string;
+  reason: string;
 }

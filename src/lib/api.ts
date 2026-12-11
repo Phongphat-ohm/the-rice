@@ -4,17 +4,27 @@ import type {
   AuditLogEntry,
   BackupFileInfo,
   Company,
+  CreateRoleRequest,
+  CreateUserRequest,
   DashboardSummary,
+  EditMillingBatchRequest,
   ErrorLogEntry,
+  MillingBatch,
+  PermissionDef,
   Product,
   ReportSummary,
+  RoleInfo,
   SessionUser,
   SetupStatus,
+  StartMillingBatchRequest,
   StockMovement,
+  UpdateRoleRequest,
+  UpdateUserRequest,
   UserInfo,
   Warehouse,
   WarehouseStockRow,
   WeighTicket,
+  CompleteMillingBatchRequest,
 } from "../types/models";
 
 export const api = {
@@ -48,12 +58,12 @@ export const api = {
       req: { current_password, new_password },
     }),
   listUsers: () => invoke<UserInfo[]>("list_users"),
-  createUser: (req: {
-    username: string;
-    password: string;
-    full_name: string;
-    role: string;
-  }) => invoke<UserInfo>("create_user", { req }),
+  createUser: (req: CreateUserRequest) =>
+    invoke<UserInfo>("create_user", {
+      req: { ...req, overrides: req.overrides ?? [] },
+    }),
+  updateUser: (req: UpdateUserRequest) =>
+    invoke<UserInfo>("update_user", { req }),
   updateUserStatus: (user_id: number, is_active: boolean) =>
     invoke<void>("update_user_status", { userId: user_id, isActive: is_active }),
   resetUserPassword: (user_id: number, new_password: string) =>
@@ -61,6 +71,12 @@ export const api = {
       userId: user_id,
       newPassword: new_password,
     }),
+
+  listPermissions: () => invoke<PermissionDef[]>("list_permissions"),
+  listRoles: () => invoke<RoleInfo[]>("list_roles"),
+  createRole: (req: CreateRoleRequest) => invoke<RoleInfo>("create_role", { req }),
+  updateRole: (req: UpdateRoleRequest) => invoke<RoleInfo>("update_role", { req }),
+  deleteRole: (role_id: number) => invoke<void>("delete_role", { roleId: role_id }),
 
   listCompanies: (active_only = false) =>
     invoke<Company[]>("list_companies", { activeOnly: active_only }),
@@ -102,6 +118,27 @@ export const api = {
     quantity_kg: number;
     note: string;
   }) => invoke<void>("transfer_stock", { req }),
+
+  startMillingBatch: (req: StartMillingBatchRequest) =>
+    invoke<MillingBatch>("start_milling_batch", { req }),
+  completeMillingBatch: (req: CompleteMillingBatchRequest) =>
+    invoke<MillingBatch>("complete_milling_batch", { req }),
+  editMillingBatch: (req: EditMillingBatchRequest) =>
+    invoke<MillingBatch>("edit_milling_batch", { req }),
+  listMillingBatches: (filter?: {
+    status?: string | null;
+    date_from?: string | null;
+    date_to?: string | null;
+    search?: string | null;
+    limit?: number | null;
+  }) =>
+    invoke<MillingBatch[]>("list_milling_batches", {
+      filter: filter ?? {},
+    }),
+  getMillingBatch: (batch_id: number) =>
+    invoke<MillingBatch>("get_milling_batch", { batchId: batch_id }),
+  voidMillingBatch: (batch_id: number, reason: string) =>
+    invoke<MillingBatch>("void_milling_batch", { batchId: batch_id, reason }),
 
   savePendingTicket: (req: {
     transaction_type: string;

@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "grilling": {
+      "commit": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
+      "skillPath": "skills/productivity/grilling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "project-dna": {
+      "commit": "61328e555f0b9f401ecbccbd1c195d5063f5dd64",
+      "computedHash": "d0883ad5fa869104c7bbfa3c993761ff5113bc7384d2f198c5fd374444b7d97c",
+      "skillPath": "skills/project-dna/SKILL.md",
+      "source": "sammadijaz/project-dna",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

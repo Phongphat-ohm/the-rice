@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
-use crate::security::auth::require_auth;
+use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -61,10 +61,15 @@ pub struct UpsertProductRequest {
 
 #[tauri::command]
 pub fn list_companies(state: State<AppState>, active_only: bool) -> AppResult<Vec<Company>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(
+            &conn,
+            &session,
+            &["companies.view", "buy.view", "buy.create", "sell.view", "sell.create", "reports.view"],
+        )?;
+    }
     let sql = if active_only {
         "SELECT id, code, name, phone, address, tax_id, company_type, is_active, created_at
          FROM companies WHERE is_active = 1 ORDER BY name ASC"
@@ -95,8 +100,11 @@ pub fn list_companies(state: State<AppState>, active_only: bool) -> AppResult<Ve
 
 #[tauri::command]
 pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppResult<Company> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let user = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "companies.manage")?
+    };
 
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim().to_string();
@@ -104,7 +112,6 @@ pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppR
         return Err(AppError::Validation("กรุณากรอกรหัสและชื่อบริษัท".into()));
     }
 
-    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     let now = Local::now().to_rfc3339();
 
     with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_COMPANY", &user.username, |tx| {
@@ -177,10 +184,27 @@ pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppR
 
 #[tauri::command]
 pub fn list_products(state: State<AppState>, active_only: bool) -> AppResult<Vec<Product>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(
+            &conn,
+            &session,
+            &[
+                "products.view",
+                "buy.view",
+                "buy.create",
+                "sell.view",
+                "sell.create",
+                "milling.view",
+                "milling.create",
+                "warehouse.view",
+                "warehouse.adjust",
+                "warehouse.transfer",
+                "reports.view",
+            ],
+        )?;
+    }
     let sql = if active_only {
         "SELECT p.id, p.code, p.name, p.category, p.default_price, p.default_price_unit,
                 p.default_warehouse_id, COALESCE(w.name, ''), p.is_active, p.created_at
@@ -218,8 +242,11 @@ pub fn list_products(state: State<AppState>, active_only: bool) -> AppResult<Vec
 
 #[tauri::command]
 pub fn upsert_product(state: State<AppState>, req: UpsertProductRequest) -> AppResult<Product> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let user = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "products.manage")?
+    };
 
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim().to_string();
@@ -230,7 +257,6 @@ pub fn upsert_product(state: State<AppState>, req: UpsertProductRequest) -> AppR
         return Err(AppError::Validation("ราคาต้องไม่ติดลบ".into()));
     }
 
-    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     let now = Local::now().to_rfc3339();
 
     with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_PRODUCT", &user.username, |tx| {

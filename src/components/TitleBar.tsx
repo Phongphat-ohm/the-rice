@@ -89,10 +89,11 @@ export function TitleBar({ millName, user }: Props) {
           <div className="flex items-center gap-1.5 rounded-full bg-white/85 border border-stone-200/80 px-2.5 py-0.5 text-xs text-stone-700 shadow-2xs">
             <span
               className={`h-2 w-2 rounded-full ${
-                user.role === "admin" ? "bg-amber-600" : "bg-emerald-600"
+                user.is_super_admin ? "bg-amber-600" : "bg-emerald-600"
               }`}
             />
             <span className="font-semibold">{user.full_name}</span>
+            <span className="text-[11px] text-stone-500">({user.role_name})</span>
           </div>
         )}
 

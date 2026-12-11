@@ -6,18 +6,23 @@ import {
   ArrowUpRight,
   Banknote,
   BarChart3,
+  Building2,
   CalendarDays,
   ChevronDown,
   Database,
+  Factory,
   Layers,
   LayoutDashboard,
   LogOut,
+  Package,
   Scale,
   Settings,
+  Shield,
   SlidersHorizontal,
   Warehouse,
 } from "lucide-react";
 import { api } from "./lib/api";
+import { canAccessTab, getFirstAllowedTab } from "./lib/permissions";
 import { swal } from "./lib/swal";
 import type { AppSettings, SessionUser, WeighTicket } from "./types/models";
 import { TitleBar } from "./components/TitleBar";
@@ -28,12 +33,17 @@ import { SetupWizardPage } from "./pages/SetupWizardPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { TradePage } from "./pages/TradePage";
 import { PaymentsPage } from "./pages/PaymentsPage";
-import { MasterDataPage } from "./pages/MasterDataPage";
+import { ProductsPage } from "./pages/ProductsPage";
+import { CompaniesPage } from "./pages/CompaniesPage";
+import { AccessControlPage } from "./pages/AccessControlPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { PdfReceiptModal } from "./components/PdfReceiptModal";
 
 const WarehousePage = lazy(() =>
   import("./pages/WarehousePage").then((m) => ({ default: m.WarehousePage }))
+);
+const MillingPage = lazy(() =>
+  import("./pages/MillingPage").then((m) => ({ default: m.MillingPage }))
 );
 const ReportsPage = lazy(() =>
   import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
@@ -52,7 +62,8 @@ export function App() {
   const [paymentRefresh, setPaymentRefresh] = useState(0);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     trade: true,
-    inventory: true,
+    production: true,
+    master: true,
     system: true,
   });
 
@@ -68,15 +79,19 @@ export function App() {
       "2": "buy",
       "3": "sell",
       "4": "payments",
-      "5": "warehouse",
-      "6": "reports",
-      "7": "master",
-      "8": "settings",
+      "5": "milling",
+      "6": "warehouse",
+      "7": "products",
+      "8": "companies",
+      "9": "reports",
+      "0": "settings",
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && tabMap[e.key]) {
+        const target = tabMap[e.key];
+        if (!canAccessTab(user, target)) return;
         e.preventDefault();
-        setActiveTab(tabMap[e.key]);
+        setActiveTab(target);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -84,7 +99,7 @@ export function App() {
   }, [user, isInitialized]);
 
   useEffect(() => {
-    void getCurrentWindow().show().catch(() => {});
+    void getCurrentWindow().show().catch(() => { });
 
     const boot = async () => {
       try {
@@ -94,6 +109,9 @@ export function App() {
           const [u, s] = await Promise.all([api.getCurrentUser(), api.getSettings()]);
           setUser(u);
           setSettings(s);
+          if (u) {
+            setActiveTab((prev) => (canAccessTab(u, prev) ? prev : getFirstAllowedTab(u)));
+          }
         }
       } catch (err) {
         void swal.toastError(String(err));
@@ -123,7 +141,12 @@ export function App() {
     setUser(u);
     const s = await api.getSettings();
     setSettings(s);
-    setActiveTab("dashboard");
+    setActiveTab(getFirstAllowedTab(u));
+  };
+
+  const handleUserUpdated = (u: SessionUser) => {
+    setUser(u);
+    setActiveTab((prev) => (canAccessTab(u, prev) ? prev : getFirstAllowedTab(u)));
   };
 
   const handleLogout = async () => {
@@ -180,24 +203,42 @@ export function App() {
       ],
     },
     {
-      key: "inventory",
-      label: "คลังสินค้าและรายงาน",
+      key: "production",
+      label: "โรงสีและคลังสินค้า",
       icon: Layers,
       items: [
+        { id: "milling", label: "สีข้าว / โรงสี", icon: Factory },
         { id: "warehouse", label: "คลังสินค้า / โกดัง", icon: Warehouse },
-        { id: "reports", label: "รายงานกราฟ & Excel", icon: BarChart3 },
+      ],
+    },
+    {
+      key: "master",
+      label: "ข้อมูลหลัก (Master Data)",
+      icon: Database,
+      items: [
+        { id: "products", label: "จัดการสินค้า", icon: Package },
+        { id: "companies", label: "จัดการคู่ค้า / บริษัท", icon: Building2 },
       ],
     },
     {
       key: "system",
-      label: "จัดการข้อมูลและระบบ",
+      label: "รายงานและตั้งค่าระบบ",
       icon: SlidersHorizontal,
       items: [
-        { id: "master", label: "สินค้าและบริษัท", icon: Database },
+        { id: "reports", label: "รายงานกราฟ & Excel", icon: BarChart3 },
+        { id: "access", label: "ผู้ใช้งานและสิทธิ์", icon: Shield },
         { id: "settings", label: "ตั้งค่า & ความปลอดภัย", icon: Settings },
       ],
     },
   ];
+
+  const visibleNavGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((item) => canAccessTab(user, item.id)),
+    }))
+    .filter((g) => g.items.length > 0);
+  const canViewDashboard = canAccessTab(user, "dashboard");
 
   const todayThaiLabel = new Intl.DateTimeFormat("th-TH", {
     day: "numeric",
@@ -238,21 +279,24 @@ export function App() {
           </div>
 
           <nav className="flex-1 space-y-2 p-3 overflow-y-auto">
-            <button
-              onClick={() => setActiveTab("dashboard")}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                activeTab === "dashboard"
-                  ? "bg-amber-700 text-white shadow-xs"
-                  : "text-stone-700 hover:bg-stone-200/70 hover:text-stone-900"
-              }`}
-            >
-              <LayoutDashboard className="h-4 w-4 shrink-0" />
-              ภาพรวมวันนี้
-            </button>
+            {canViewDashboard && (
+              <>
+                <button
+                  onClick={() => setActiveTab("dashboard")}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition cursor-pointer ${activeTab === "dashboard"
+                      ? "bg-amber-700 text-white shadow-xs"
+                      : "text-stone-700 hover:bg-stone-200/70 hover:text-stone-900"
+                    }`}
+                >
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  ภาพรวมวันนี้
+                </button>
 
-            <div className="my-1 border-t border-stone-200/80" />
+                <div className="my-1 border-t border-stone-200/80" />
+              </>
+            )}
 
-            {navGroups.map((group) => {
+            {visibleNavGroups.map((group) => {
               const GroupIcon = group.icon;
               const isOpen = openGroups[group.key] ?? true;
               const hasActiveChild = group.items.some((i) => i.id === activeTab);
@@ -262,11 +306,10 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => toggleGroup(group.key)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                      hasActiveChild && !isOpen
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${hasActiveChild && !isOpen
                         ? "bg-amber-100/80 text-amber-900"
                         : "text-stone-600 hover:bg-stone-200/60 hover:text-stone-900"
-                    }`}
+                      }`}
                   >
                     <span className="flex items-center gap-2">
                       <GroupIcon className="h-3.5 w-3.5 text-amber-700" />
@@ -276,18 +319,16 @@ export function App() {
                       )}
                     </span>
                     <ChevronDown
-                      className={`h-3.5 w-3.5 text-stone-400 transition-transform duration-200 ${
-                        isOpen ? "rotate-0" : "-rotate-90"
-                      }`}
+                      className={`h-3.5 w-3.5 text-stone-400 transition-transform duration-200 ${isOpen ? "rotate-0" : "-rotate-90"
+                        }`}
                     />
                   </button>
 
                   <div
-                    className={`grid transition-all duration-200 ease-out ${
-                      isOpen
+                    className={`grid transition-all duration-200 ease-out ${isOpen
                         ? "grid-rows-[1fr] opacity-100"
                         : "grid-rows-[0fr] opacity-0"
-                    }`}
+                      }`}
                   >
                     <div className="overflow-hidden">
                       <div className="ml-4 space-y-0.5 border-l-2 border-stone-300/70 pl-2.5 py-0.5">
@@ -298,17 +339,16 @@ export function App() {
                             <button
                               key={item.id}
                               onClick={() => setActiveTab(item.id)}
-                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-[13px] font-semibold transition cursor-pointer ${
-                                active
+                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-[13px] font-semibold transition cursor-pointer ${active
                                   ? "bg-amber-700 text-white shadow-xs"
                                   : "text-stone-700 hover:bg-stone-200/70 hover:text-stone-900"
-                              }`}
+                                }`}
                             >
                               <span className="flex items-center gap-2.5 truncate">
                                 <Icon className="h-4 w-4 shrink-0" />
                                 <span className="truncate">{item.label}</span>
                               </span>
-                              {"dot" in item && item.dot && !active && (
+                              {"dot" in item && typeof item.dot === "string" && item.dot && !active && (
                                 <span
                                   className={`h-1.5 w-1.5 rounded-full shrink-0 ${item.dot}`}
                                 />
@@ -327,8 +367,8 @@ export function App() {
           <div className="border-t border-stone-200/90 p-3">
             <div className="mb-2.5 rounded-xl bg-white/80 border border-stone-200/80 px-3 py-2">
               <div className="text-xs font-bold text-stone-900 truncate">{user.full_name}</div>
-              <div className="text-[11px] font-medium text-amber-700">
-                {user.role === "admin" ? "ผู้ดูแลระบบ (Admin)" : "พนักงานชั่ง (Operator)"}
+              <div className="text-[11px] font-medium text-amber-700 truncate">
+                {user.role_name}
               </div>
             </div>
             <button
@@ -339,7 +379,7 @@ export function App() {
               ออกจากระบบ
             </button>
             <div className="mt-2 text-center text-[10px] text-stone-500 font-mono-num">
-              Alt+1–8 เปลี่ยนหน้า • F2 ชั่งเข้า • F11 เต็มจอ
+              Alt+1-0 เปลี่ยนหน้า • F2 ชั่งเข้า • F11 เต็มจอ
             </div>
           </div>
         </aside>
@@ -362,13 +402,15 @@ export function App() {
             </div>
           )}
 
-          {activeTab === "dashboard" && (
+          {activeTab === "dashboard" && canAccessTab(user, "dashboard") && (
             <DashboardPage
-              onNavigate={setActiveTab}
+              onNavigate={(tab) => {
+                if (canAccessTab(user, tab)) setActiveTab(tab);
+              }}
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "buy" && (
+          {activeTab === "buy" && canAccessTab(user, "buy") && (
             <TradePage
               transactionType="buy"
               user={user}
@@ -376,7 +418,7 @@ export function App() {
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "sell" && (
+          {activeTab === "sell" && canAccessTab(user, "sell") && (
             <TradePage
               transactionType="sell"
               user={user}
@@ -384,29 +426,39 @@ export function App() {
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "payments" && (
+          {activeTab === "payments" && canAccessTab(user, "payments") && (
             <PaymentsPage
+              user={user}
               refreshSignal={paymentRefresh}
               onOpenPdf={(t, justPaid = false) => setPdfModal({ ticket: t, justPaid })}
             />
           )}
-          {activeTab === "warehouse" && (
+          {activeTab === "milling" && canAccessTab(user, "milling") && (
+            <Suspense fallback={<PageLoader label="กำลังโหลดระบบโรงสี..." />}>
+              <MillingPage user={user} settings={settings} />
+            </Suspense>
+          )}
+          {activeTab === "warehouse" && canAccessTab(user, "warehouse") && (
             <Suspense fallback={<PageLoader label="กำลังโหลดข้อมูลคลังสินค้าและกราฟ..." />}>
-              <WarehousePage />
+              <WarehousePage user={user} />
             </Suspense>
           )}
-          {activeTab === "reports" && (
+          {activeTab === "reports" && canAccessTab(user, "reports") && (
             <Suspense fallback={<PageLoader label="กำลังโหลดรายงานและกราฟ..." />}>
-              <ReportsPage />
+              <ReportsPage user={user} />
             </Suspense>
           )}
-          {activeTab === "master" && <MasterDataPage />}
+          {activeTab === "products" && canAccessTab(user, "products") && <ProductsPage user={user} />}
+          {activeTab === "companies" && canAccessTab(user, "companies") && <CompaniesPage user={user} />}
+          {activeTab === "access" && canAccessTab(user, "access") && (
+            <AccessControlPage user={user} onUserUpdated={handleUserUpdated} />
+          )}
           {activeTab === "settings" && (
             <SettingsPage
               user={user}
               settings={settings}
               onSettingsUpdated={setSettings}
-              onUserUpdated={setUser}
+              onUserUpdated={handleUserUpdated}
               onFactoryReset={handleFactoryReset}
             />
           )}
@@ -417,6 +469,7 @@ export function App() {
         <PdfReceiptModal
           ticket={pdfModal.ticket}
           settings={settings}
+          user={user}
           justPaid={pdfModal.justPaid}
           onTicketUpdated={(updated) => {
             setPdfModal({ ticket: updated, justPaid: true });

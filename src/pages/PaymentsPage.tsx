@@ -10,14 +10,16 @@ import {
   ScanLine,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
-import type { WeighTicket } from "../types/models";
+import type { SessionUser, WeighTicket } from "../types/models";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Loading";
 
 interface Props {
+  user: SessionUser;
   refreshSignal?: number;
   onOpenPdf: (ticket: WeighTicket, justPaid?: boolean) => void;
 }
@@ -28,7 +30,8 @@ function methodLabel(m: string) {
   return "เงินสด";
 }
 
-export function PaymentsPage({ refreshSignal = 0, onOpenPdf }: Props) {
+export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
+  const canPay = hasPermission(user, "payments.pay");
   const [tab, setTab] = useState<"unpaid" | "paid">("unpaid");
   const [typeFilter, setTypeFilter] = useState<"" | "buy" | "sell">("");
   const [loading, setLoading] = useState(true);
@@ -135,12 +138,14 @@ export function PaymentsPage({ refreshSignal = 0, onOpenPdf }: Props) {
     try {
       const found = await api.findCompletedByCode(code);
       setCodeInput("");
-      if (found.payment_status === "paid") {
-        void swal.toastInfo(
-          `บิล ${found.ticket_no} ${
-            found.transaction_type === "buy" ? "จ่ายเงินแล้ว" : "รับเงินแล้ว"
-          } — เปิดใบเสร็จ PDF`
-        );
+      if (found.payment_status === "paid" || !canPay) {
+        if (found.payment_status === "paid") {
+          void swal.toastInfo(
+            `บิล ${found.ticket_no} ${
+              found.transaction_type === "buy" ? "จ่ายเงินแล้ว" : "รับเงินแล้ว"
+            } — เปิดใบเสร็จ PDF`
+          );
+        }
         onOpenPdf(found, false);
       } else {
         openPayModal(found);
@@ -259,17 +264,19 @@ export function PaymentsPage({ refreshSignal = 0, onOpenPdf }: Props) {
       align: "right",
       render: (t) => (
         <div className="flex justify-end gap-1.5">
-          <button
-            onClick={() => openPayModal(t)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs cursor-pointer ${
-              t.transaction_type === "buy"
-                ? "bg-red-700 hover:bg-red-800"
-                : "bg-emerald-700 hover:bg-emerald-800"
-            }`}
-          >
-            <Banknote className="h-3.5 w-3.5" />
-            {t.transaction_type === "buy" ? "จ่ายเงิน" : "รับเงิน"}
-          </button>
+          {canPay && (
+            <button
+              onClick={() => openPayModal(t)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs cursor-pointer ${
+                t.transaction_type === "buy"
+                  ? "bg-red-700 hover:bg-red-800"
+                  : "bg-emerald-700 hover:bg-emerald-800"
+              }`}
+            >
+              <Banknote className="h-3.5 w-3.5" />
+              {t.transaction_type === "buy" ? "จ่ายเงิน" : "รับเงิน"}
+            </button>
+          )}
           <button
             onClick={() => onOpenPdf(t, false)}
             className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer"

@@ -1,6 +1,8 @@
-use rusqlite::Connection;
+use chrono::Local;
+use rusqlite::{params, Connection};
 
 use crate::error::AppResult;
+use crate::security::rbac::default_operator_permissions;
 
 fn column_exists(conn: &Connection, table: &str, col: &str) -> bool {
     let sql = format!("PRAGMA table_info({table})");
@@ -171,6 +173,93 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS milling_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_no TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL CHECK(status IN ('in_progress', 'completed', 'voided')),
+            started_at TEXT NOT NULL,
+            completed_at TEXT,
+            total_input_kg REAL NOT NULL DEFAULT 0,
+            total_output_kg REAL NOT NULL DEFAULT 0,
+            milled_rice_kg REAL NOT NULL DEFAULT 0,
+            loss_kg REAL NOT NULL DEFAULT 0,
+            loss_percent REAL NOT NULL DEFAULT 0,
+            yield_percent REAL NOT NULL DEFAULT 0,
+            milled_rice_percent REAL NOT NULL DEFAULT 0,
+            remarks TEXT NOT NULL DEFAULT '',
+            void_reason TEXT,
+            voided_by TEXT,
+            voided_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS milling_inputs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id INTEGER NOT NULL REFERENCES milling_batches(id) ON DELETE CASCADE,
+            warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+            warehouse_name_snapshot TEXT NOT NULL,
+            product_id INTEGER REFERENCES products(id),
+            product_name_snapshot TEXT NOT NULL,
+            product_category_snapshot TEXT NOT NULL DEFAULT 'paddy',
+            quantity_kg REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS milling_outputs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id INTEGER NOT NULL REFERENCES milling_batches(id) ON DELETE CASCADE,
+            warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+            warehouse_name_snapshot TEXT NOT NULL,
+            product_id INTEGER REFERENCES products(id),
+            product_name_snapshot TEXT NOT NULL,
+            product_category_snapshot TEXT NOT NULL DEFAULT 'milled_rice',
+            quantity_kg REAL NOT NULL,
+            yield_percent REAL NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_milling_status_date ON milling_batches(status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_milling_inputs_batch ON milling_inputs(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_milling_outputs_batch ON milling_outputs(batch_id);
+
+        CREATE TABLE IF NOT EXISTS milling_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id INTEGER NOT NULL REFERENCES milling_batches(id) ON DELETE CASCADE,
+            revision_no INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            summary_note TEXT NOT NULL,
+            before_json TEXT NOT NULL,
+            after_json TEXT NOT NULL,
+            edited_by TEXT NOT NULL,
+            edited_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_milling_revisions_batch ON milling_revisions(batch_id, revision_no DESC);
+
+        CREATE TABLE IF NOT EXISTS roles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            is_system INTEGER NOT NULL DEFAULT 0,
+            is_super_admin INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+            permission_key TEXT NOT NULL,
+            PRIMARY KEY (role_id, permission_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS user_permission_overrides (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            permission_key TEXT NOT NULL,
+            effect TEXT NOT NULL CHECK(effect IN ('grant', 'deny')),
+            PRIMARY KEY (user_id, permission_key)
+        );
         ",
     )?;
 
@@ -227,6 +316,63 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_tickets_queue_code ON weigh_tickets(queue_code)",
         [],
+    )?;
+
+    // RBAC migration: add role_id to users, seed default system roles, and backfill legacy users
+    if !column_exists(conn, "users", "role_id") {
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN role_id INTEGER REFERENCES roles(id)",
+            [],
+        )?;
+    }
+
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_users_role_id ON users(role_id)",
+        [],
+    )?;
+
+    let now = Local::now().to_rfc3339();
+    conn.execute(
+        "INSERT OR IGNORE INTO roles (code, name, description, is_system, is_super_admin, created_at, updated_at)
+         VALUES ('super_admin', 'ผู้ดูแลระบบสูงสุด', 'สิทธิ์เต็มทุกฟังก์ชันในระบบ (ไม่สามารถลบหรือตัดสิทธิ์ได้)', 1, 1, ?1, ?1)",
+        params![now],
+    )?;
+
+    let op_inserted = conn.execute(
+        "INSERT OR IGNORE INTO roles (code, name, description, is_system, is_super_admin, created_at, updated_at)
+         VALUES ('operator', 'พนักงานทั่วไป', 'สิทธิ์ปฏิบัติงานประจำวัน (รับซื้อ ขาย ชำระเงิน สีข้าว คลังสินค้า และรายงาน)', 1, 0, ?1, ?1)",
+        params![now],
+    )?;
+
+    let super_admin_role_id: i64 = conn.query_row(
+        "SELECT id FROM roles WHERE code = 'super_admin'",
+        [],
+        |r| r.get(0),
+    )?;
+    let operator_role_id: i64 = conn.query_row(
+        "SELECT id FROM roles WHERE code = 'operator'",
+        [],
+        |r| r.get(0),
+    )?;
+
+    // Only seed default operator permissions when the operator role is newly created
+    if op_inserted > 0 {
+        for perm in default_operator_permissions() {
+            conn.execute(
+                "INSERT OR IGNORE INTO role_permissions (role_id, permission_key) VALUES (?1, ?2)",
+                params![operator_role_id, perm],
+            )?;
+        }
+    }
+
+    // Backfill legacy users that don't have role_id assigned yet (including old backups)
+    conn.execute(
+        "UPDATE users SET role_id = ?1 WHERE role_id IS NULL AND role = 'admin'",
+        params![super_admin_role_id],
+    )?;
+    conn.execute(
+        "UPDATE users SET role_id = ?1 WHERE role_id IS NULL",
+        params![operator_role_id],
     )?;
 
     Ok(())

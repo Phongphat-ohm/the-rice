@@ -12,6 +12,7 @@ import {
   Truck,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
 import type {
@@ -200,14 +201,16 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
               <QrCode className="h-3.5 w-3.5 text-amber-700" />
               บัตรคิว
             </button>
-            <button
-              onClick={() => setWeighOutTicket(t)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 shadow-2xs cursor-pointer"
-            >
-              <Truck className="h-3.5 w-3.5" />
-              ชั่งออก / คิดเงิน
-            </button>
-            {user.role === "admin" && (
+            {hasPermission(user, `${transactionType}.create`) && (
+              <button
+                onClick={() => setWeighOutTicket(t)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 shadow-2xs cursor-pointer"
+              >
+                <Truck className="h-3.5 w-3.5" />
+                ชั่งออก / คิดเงิน
+              </button>
+            )}
+            {hasPermission(user, `${transactionType}.void`) && (
               <button
                 onClick={() => void handleVoid(t)}
                 className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
@@ -219,7 +222,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         ),
       },
     ],
-    [user.role]
+    [user, transactionType]
   );
 
   const filteredHistory = useMemo(
@@ -318,7 +321,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
               <FileText className="h-3.5 w-3.5 text-amber-700" />
               ใบเสร็จ PDF
             </button>
-            {user.role === "admin" && t.status !== "voided" && (
+            {hasPermission(user, `${transactionType}.void`) && t.status !== "voided" && (
               <button
                 onClick={() => void handleVoid(t)}
                 className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
@@ -331,7 +334,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         ),
       },
     ],
-    [user.role, onOpenPdf]
+    [user, transactionType, onOpenPdf]
   );
 
   return (
@@ -363,19 +366,21 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             รีเฟรช
           </button>
-          <button
-            onClick={() => setShowWeighIn(true)}
-            title="รับรถเข้าชั่ง (F2 หรือ Ctrl+N)"
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold text-white shadow-xs cursor-pointer ${
-              isBuy ? "bg-emerald-700 hover:bg-emerald-800" : "bg-blue-700 hover:bg-blue-800"
-            }`}
-          >
-            <Plus className="h-4 w-4" />
-            รับรถเข้าชั่ง (Step 1)
-            <kbd className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] font-mono-num">
-              F2
-            </kbd>
-          </button>
+          {hasPermission(user, `${transactionType}.create`) && (
+            <button
+              onClick={() => setShowWeighIn(true)}
+              title="รับรถเข้าชั่ง (F2 หรือ Ctrl+N)"
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold text-white shadow-xs cursor-pointer ${
+                isBuy ? "bg-emerald-700 hover:bg-emerald-800" : "bg-blue-700 hover:bg-blue-800"
+              }`}
+            >
+              <Plus className="h-4 w-4" />
+              รับรถเข้าชั่ง (Step 1)
+              <kbd className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] font-mono-num">
+                F2
+              </kbd>
+            </button>
+          )}
         </div>
       </div>
 

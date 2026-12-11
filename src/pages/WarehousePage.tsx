@@ -17,10 +17,12 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { categoryLabel, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
 import type {
   Product,
+  SessionUser,
   StockMovement,
   Warehouse,
   WarehouseStockRow,
@@ -28,8 +30,12 @@ import type {
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Loading";
+import { Autocomplete } from "../components/Autocomplete";
 
-export function WarehousePage() {
+export function WarehousePage({ user }: { user: SessionUser }) {
+  const canManage = hasPermission(user, "warehouse.manage");
+  const canAdjust = hasPermission(user, "warehouse.adjust");
+  const canTransfer = hasPermission(user, "warehouse.transfer");
   const [loading, setLoading] = useState(true);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -310,22 +316,25 @@ export function WarehousePage() {
       key: "actions",
       header: "แก้ไข",
       align: "right",
-      render: (w) => (
-        <button
-          onClick={() => {
-            setWhEditId(w.id);
-            setWhCode(w.code);
-            setWhName(w.name);
-            setWhLoc(w.location);
-            setWhCap(String(w.capacity_tons));
-            setWhActive(w.is_active);
-            setShowWhModal(true);
-          }}
-          className="rounded-lg border border-stone-200 px-3 py-1 text-xs font-medium hover:bg-stone-100 cursor-pointer"
-        >
-          แก้ไข
-        </button>
-      ),
+      render: (w) =>
+        canManage ? (
+          <button
+            onClick={() => {
+              setWhEditId(w.id);
+              setWhCode(w.code);
+              setWhName(w.name);
+              setWhLoc(w.location);
+              setWhCap(String(w.capacity_tons));
+              setWhActive(w.is_active);
+              setShowWhModal(true);
+            }}
+            className="rounded-lg border border-stone-200 px-3 py-1 text-xs font-medium hover:bg-stone-100 cursor-pointer"
+          >
+            แก้ไข
+          </button>
+        ) : (
+          <span className="text-xs text-stone-400">-</span>
+        ),
     },
   ];
 
@@ -351,44 +360,50 @@ export function WarehousePage() {
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
-          <button
-            onClick={() => {
-              setAdjWhId(warehouses[0]?.id ?? "");
-              setAdjProdId(products[0]?.id ?? "");
-              setShowAdjustModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
-          >
-            <SlidersHorizontal className="h-4 w-4 text-amber-700" />
-            ปรับยอดสต็อก
-          </button>
-          <button
-            onClick={() => {
-              setTrfFromId(warehouses[0]?.id ?? "");
-              setTrfToId(warehouses[1]?.id ?? "");
-              setTrfProdId(products[0]?.id ?? "");
-              setShowTransferModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
-          >
-            <ArrowLeftRight className="h-4 w-4 text-blue-700" />
-            โอนย้ายระหว่างโกดัง
-          </button>
-          <button
-            onClick={() => {
-              setWhEditId(null);
-              setWhCode("");
-              setWhName("");
-              setWhLoc("");
-              setWhCap("500");
-              setWhActive(true);
-              setShowWhModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            เพิ่มโกดัง
-          </button>
+          {canAdjust && (
+            <button
+              onClick={() => {
+                setAdjWhId(warehouses[0]?.id ?? "");
+                setAdjProdId(products[0]?.id ?? "");
+                setShowAdjustModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-amber-700" />
+              ปรับยอดสต็อก
+            </button>
+          )}
+          {canTransfer && (
+            <button
+              onClick={() => {
+                setTrfFromId(warehouses[0]?.id ?? "");
+                setTrfToId(warehouses[1]?.id ?? "");
+                setTrfProdId(products[0]?.id ?? "");
+                setShowTransferModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+            >
+              <ArrowLeftRight className="h-4 w-4 text-blue-700" />
+              โอนย้ายระหว่างโกดัง
+            </button>
+          )}
+          {canManage && (
+            <button
+              onClick={() => {
+                setWhEditId(null);
+                setWhCode("");
+                setWhName("");
+                setWhLoc("");
+                setWhCap("500");
+                setWhActive(true);
+                setShowWhModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              เพิ่มโกดัง
+            </button>
+          )}
         </div>
       </div>
 
@@ -398,18 +413,18 @@ export function WarehousePage() {
             <label className="block text-xs font-semibold text-stone-500 mb-1.5">
               กรองตามโกดัง / คลังสินค้า
             </label>
-            <select
+            <Autocomplete
+              ariaLabel="กรองตามโกดังหรือคลังสินค้า"
               value={selectedWhId}
-              onChange={(e) => setSelectedWhId(e.target.value ? Number(e.target.value) : "")}
-              className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-semibold"
-            >
-              <option value="">ทุกโกดังรวมกัน ({warehouses.length} แห่ง)</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} - {w.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedWhId(val ? Number(val) : "")}
+              placeholder={`ทุกโกดังรวมกัน (${warehouses.length} แห่ง) พิมพ์เพื่อค้นหา...`}
+              emptyText="ไม่พบโกดังที่ค้นหา"
+              options={warehouses.map((w) => ({
+                value: w.id,
+                label: `${w.code} : ${w.name}`,
+                sublabel: w.location || undefined,
+              }))}
+            />
           </div>
 
           <div className="mt-5 rounded-xl bg-amber-50 border border-amber-200/80 p-4">
@@ -570,19 +585,35 @@ export function WarehousePage() {
         <div className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">โกดัง *</label>
-            <select value={adjWhId} onChange={(e) => setAdjWhId(Number(e.target.value))} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-              {warehouses.filter((w) => w.is_active).map((w) => (
-                <option key={w.id} value={w.id}>{w.code} - {w.name}</option>
-              ))}
-            </select>
+            <Autocomplete
+              ariaLabel="เลือกโกดังสำหรับปรับยอด"
+              value={adjWhId}
+              clearable={false}
+              onChange={(val) => setAdjWhId(val ? Number(val) : "")}
+              placeholder="พิมพ์ค้นหาโกดัง..."
+              options={warehouses
+                .filter((w) => w.is_active)
+                .map((w) => ({
+                  value: w.id,
+                  label: `${w.code} : ${w.name}`,
+                  sublabel: w.location || undefined,
+                }))}
+            />
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">สินค้า *</label>
-            <select value={adjProdId} onChange={(e) => setAdjProdId(Number(e.target.value))} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>{p.code} - {p.name}</option>
-              ))}
-            </select>
+            <Autocomplete
+              ariaLabel="เลือกสินค้าสำหรับปรับยอด"
+              value={adjProdId}
+              clearable={false}
+              onChange={(val) => setAdjProdId(val ? Number(val) : "")}
+              placeholder="พิมพ์ค้นหารหัสหรือชื่อสินค้า..."
+              options={products.map((p) => ({
+                value: p.id,
+                label: `${p.code} : ${p.name}`,
+                sublabel: categoryLabel(p.category),
+              }))}
+            />
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">จำนวนที่ปรับ (กก.) * (เช่น 10000 หรือ -500)</label>
@@ -616,28 +647,53 @@ export function WarehousePage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-stone-600 mb-1">จากโกดังต้นทาง *</label>
-              <select value={trfFromId} onChange={(e) => setTrfFromId(Number(e.target.value))} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-                {warehouses.filter((w) => w.is_active).map((w) => (
-                  <option key={w.id} value={w.id}>{w.code} - {w.name}</option>
-                ))}
-              </select>
+              <Autocomplete
+                ariaLabel="เลือกโกดังต้นทาง"
+                value={trfFromId}
+                clearable={false}
+                onChange={(val) => setTrfFromId(val ? Number(val) : "")}
+                placeholder="พิมพ์ค้นหาโกดังต้นทาง..."
+                options={warehouses
+                  .filter((w) => w.is_active)
+                  .map((w) => ({
+                    value: w.id,
+                    label: `${w.code} : ${w.name}`,
+                    sublabel: w.location || undefined,
+                  }))}
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-stone-600 mb-1">ไปยังโกดังปลายทาง *</label>
-              <select value={trfToId} onChange={(e) => setTrfToId(Number(e.target.value))} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-                {warehouses.filter((w) => w.is_active).map((w) => (
-                  <option key={w.id} value={w.id}>{w.code} - {w.name}</option>
-                ))}
-              </select>
+              <Autocomplete
+                ariaLabel="เลือกโกดังปลายทาง"
+                value={trfToId}
+                clearable={false}
+                onChange={(val) => setTrfToId(val ? Number(val) : "")}
+                placeholder="พิมพ์ค้นหาโกดังปลายทาง..."
+                options={warehouses
+                  .filter((w) => w.is_active)
+                  .map((w) => ({
+                    value: w.id,
+                    label: `${w.code} : ${w.name}`,
+                    sublabel: w.location || undefined,
+                  }))}
+              />
             </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">สินค้า *</label>
-            <select value={trfProdId} onChange={(e) => setTrfProdId(Number(e.target.value))} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>{p.code} - {p.name}</option>
-              ))}
-            </select>
+            <Autocomplete
+              ariaLabel="เลือกสินค้าสำหรับโอนย้าย"
+              value={trfProdId}
+              clearable={false}
+              onChange={(val) => setTrfProdId(val ? Number(val) : "")}
+              placeholder="พิมพ์ค้นหารหัสหรือชื่อสินค้า..."
+              options={products.map((p) => ({
+                value: p.id,
+                label: `${p.code} : ${p.name}`,
+                sublabel: categoryLabel(p.category),
+              }))}
+            />
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-600 mb-1">น้ำหนักที่โอนย้าย (กก.) *</label>

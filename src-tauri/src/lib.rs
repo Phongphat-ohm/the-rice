@@ -8,7 +8,8 @@ pub mod state;
 use tauri::Manager;
 
 use crate::commands::{
-    auth_cmd, master_cmd, report_cmd, setup_cmd, system_cmd, ticket_cmd, warehouse_cmd,
+    auth_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd, system_cmd, ticket_cmd,
+    warehouse_cmd,
 };
 use crate::db::{ensure_daily_backup, open_connection, AppPaths};
 use crate::state::AppState;
@@ -47,8 +48,14 @@ pub fn run() {
             auth_cmd::change_password,
             auth_cmd::list_users,
             auth_cmd::create_user,
+            auth_cmd::update_user,
             auth_cmd::update_user_status,
             auth_cmd::reset_user_password,
+            role_cmd::list_permissions,
+            role_cmd::list_roles,
+            role_cmd::create_role,
+            role_cmd::update_role,
+            role_cmd::delete_role,
             master_cmd::list_companies,
             master_cmd::upsert_company,
             master_cmd::list_products,
@@ -59,6 +66,12 @@ pub fn run() {
             warehouse_cmd::list_stock_movements,
             warehouse_cmd::adjust_stock,
             warehouse_cmd::transfer_stock,
+            milling_cmd::start_milling_batch,
+            milling_cmd::complete_milling_batch,
+            milling_cmd::edit_milling_batch,
+            milling_cmd::list_milling_batches,
+            milling_cmd::get_milling_batch,
+            milling_cmd::void_milling_batch,
             ticket_cmd::save_pending_ticket,
             ticket_cmd::complete_ticket,
             ticket_cmd::list_pending_tickets,

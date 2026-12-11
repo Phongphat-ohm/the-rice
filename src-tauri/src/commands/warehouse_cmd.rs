@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
-use crate::security::auth::require_auth;
+use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -124,10 +124,28 @@ fn get_warehouse_name(conn: &Connection, id: i64) -> AppResult<String> {
 
 #[tauri::command]
 pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<Vec<Warehouse>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(
+            &conn,
+            &session,
+            &[
+                "warehouse.view",
+                "warehouse.manage",
+                "warehouse.adjust",
+                "warehouse.transfer",
+                "buy.view",
+                "buy.create",
+                "sell.view",
+                "sell.create",
+                "milling.view",
+                "milling.create",
+                "products.view",
+                "products.manage",
+            ],
+        )?;
+    }
     let sql = if active_only {
         "SELECT id, code, name, location, capacity_tons, is_active, created_at
          FROM warehouses WHERE is_active = 1 ORDER BY code ASC"
@@ -154,8 +172,11 @@ pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<V
 
 #[tauri::command]
 pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> AppResult<Warehouse> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let user = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "warehouse.manage")?
+    };
 
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim().to_string();
@@ -163,7 +184,6 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
         return Err(AppError::Validation("กรุณากรอกรหัสและชื่อโกดัง".into()));
     }
 
-    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     let now = Local::now().to_rfc3339();
 
     with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_WAREHOUSE", &user.username, |tx| {
@@ -230,10 +250,11 @@ pub fn get_warehouse_stock_summary(
     state: State<AppState>,
     warehouse_id: Option<i64>,
 ) -> AppResult<Vec<WarehouseStockRow>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(&conn, &session, &["warehouse.view", "milling.view", "milling.create"])?;
+    }
     let sql = if warehouse_id.is_some() {
         "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
                 MAX(m.product_id), m.product_name_snapshot, MAX(m.product_category_snapshot),
@@ -286,10 +307,11 @@ pub fn list_stock_movements(
     warehouse_id: Option<i64>,
     limit: Option<i64>,
 ) -> AppResult<Vec<StockMovement>> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
-
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "warehouse.view")?;
+    }
     let lim = limit.unwrap_or(300).clamp(1, 2000);
     let map_row = |r: &rusqlite::Row| -> rusqlite::Result<StockMovement> {
         Ok(StockMovement {
@@ -333,8 +355,11 @@ pub fn list_stock_movements(
 
 #[tauri::command]
 pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResult<()> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let user = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "warehouse.adjust")?
+    };
 
     if req.quantity_kg.abs() < 0.01 {
         return Err(AppError::Validation("จำนวนน้ำหนักที่ปรับต้องไม่เป็น 0".into()));
@@ -343,7 +368,6 @@ pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResul
         return Err(AppError::Validation("กรุณาเลือกสินค้า".into()));
     }
 
-    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     with_transaction(&mut conn, &state.paths.logs_dir, "ADJUST_STOCK", &user.username, |tx| {
         let wh_name = get_warehouse_name(tx, req.warehouse_id)?;
         let ref_no = format!("ADJ-{}", Local::now().format("%Y%m%d%H%M%S"));
@@ -377,8 +401,11 @@ pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResul
 
 #[tauri::command]
 pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppResult<()> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    let user = require_auth(&session)?;
+    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let user = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_permission(&conn, &session, "warehouse.transfer")?
+    };
 
     if req.from_warehouse_id == req.to_warehouse_id {
         return Err(AppError::Validation("โกดังต้นทางและปลายทางต้องไม่ซ้ำกัน".into()));
@@ -390,7 +417,6 @@ pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppR
         return Err(AppError::Validation("กรุณาเลือกสินค้า".into()));
     }
 
-    let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     with_transaction(&mut conn, &state.paths.logs_dir, "TRANSFER_STOCK", &user.username, |tx| {
         let from_name = get_warehouse_name(tx, req.from_warehouse_id)?;
         let to_name = get_warehouse_name(tx, req.to_warehouse_id)?;

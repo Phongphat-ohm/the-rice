@@ -376,7 +376,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
                 aria-hidden="true"
                 className="h-3.5 w-3.5 shrink-0 text-amber-700"
               />
-              <span>ข้อมูลจัดเก็บในเครื่องแบบ Offline (SQLite Local Database)</span>
+              <span>ข้อมูลจัดเก็บในเครื่องแบบ Offline</span>
             </div>
           </div>
         </section>

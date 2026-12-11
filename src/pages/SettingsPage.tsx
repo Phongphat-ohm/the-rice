@@ -9,13 +9,11 @@ import {
   Printer,
   RotateCcw,
   Save,
-  Shield,
   Trash2,
-  UserPlus,
-  Users,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { formatBytes, formatThaiDateTime } from "../lib/format";
 import { swal } from "../lib/swal";
 import type {
@@ -27,7 +25,6 @@ import type {
   QueueSlipWidth,
   RoundingMode,
   SessionUser,
-  UserInfo,
 } from "../types/models";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Modal } from "../components/Modal";
@@ -45,7 +42,6 @@ type SettingsSection =
   | "mill"
   | "printing"
   | "password"
-  | "users"
   | "audit"
   | "errors"
   | "backup"
@@ -58,8 +54,13 @@ export function SettingsPage({
   onUserUpdated,
   onFactoryReset,
 }: Props) {
-  const isAdmin = user.role === "admin";
-  const [section, setSection] = useState<SettingsSection>(isAdmin ? "mill" : "password");
+  const canGeneral = hasPermission(user, "settings.general");
+  const canAudit = hasPermission(user, "settings.audit");
+  const canErrors = hasPermission(user, "settings.errors");
+  const canBackup = hasPermission(user, "settings.backup");
+  const canReset = hasPermission(user, "settings.reset");
+
+  const [section, setSection] = useState<SettingsSection>(canGeneral ? "mill" : "password");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -88,13 +89,6 @@ export function SettingsPage({
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
 
-  const [users, setUsers] = useState<UserInfo[]>([]);
-  const [showUserModal, setShowUserModal] = useState(false);
-  const [newUsername, setNewUsername] = useState("");
-  const [newFullName, setNewFullName] = useState("");
-  const [newUserPw, setNewUserPw] = useState("");
-  const [newUserRole, setNewUserRole] = useState<"operator" | "admin">("operator");
-
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
   const [backups, setBackups] = useState<BackupFileInfo[]>([]);
@@ -103,13 +97,14 @@ export function SettingsPage({
   const [resetPassword, setResetPassword] = useState("");
   const [resetConfirmText, setResetConfirmText] = useState("");
 
-  const loadAdminSection = async (sec: SettingsSection) => {
-    if (!isAdmin) return;
-    if (sec !== "users" && sec !== "audit" && sec !== "errors" && sec !== "backup") return;
+  const loadSectionData = async (sec: SettingsSection) => {
+    if (sec === "audit" && !canAudit) return;
+    if (sec === "errors" && !canErrors) return;
+    if (sec === "backup" && !canBackup) return;
+    if (sec !== "audit" && sec !== "errors" && sec !== "backup") return;
     setLoading(true);
     try {
-      if (sec === "users") setUsers(await api.listUsers());
-      else if (sec === "audit") setAuditLogs(await api.listAuditLogs(300));
+      if (sec === "audit") setAuditLogs(await api.listAuditLogs(300));
       else if (sec === "errors") setErrorLogs(await api.listErrorLogs(300));
       else if (sec === "backup") setBackups(await api.listBackups());
     } catch (err) {
@@ -120,7 +115,7 @@ export function SettingsPage({
   };
 
   useEffect(() => {
-    void loadAdminSection(section);
+    void loadSectionData(section);
   }, [section]);
 
   const handleSaveSettings = async () => {
@@ -168,46 +163,6 @@ export function SettingsPage({
       void swal.alertError("เปลี่ยนรหัสผ่านไม่สำเร็จ", String(err));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleCreateUser = async () => {
-    setSaving(true);
-    try {
-      await api.createUser({
-        username: newUsername,
-        password: newUserPw,
-        full_name: newFullName,
-        role: newUserRole,
-      });
-      setNewUsername("");
-      setNewFullName("");
-      setNewUserPw("");
-      setShowUserModal(false);
-      void swal.toastSuccess("สร้างบัญชีผู้ใช้งานเรียบร้อย");
-      setUsers(await api.listUsers());
-    } catch (err) {
-      void swal.alertError("สร้างผู้ใช้ไม่สำเร็จ", String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleToggleUser = async (u: UserInfo) => {
-    const ok = await swal.confirm({
-      title: u.is_active ? `ระงับบัญชี ${u.username}?` : `เปิดใช้งานบัญชี ${u.username}?`,
-      text: u.is_active
-        ? "ผู้ใช้นี้จะไม่สามารถเข้าสู่ระบบได้จนกว่าจะเปิดใช้งานอีกครั้ง"
-        : "ผู้ใช้นี้จะสามารถกลับมาเข้าสู่ระบบได้ตามปกติ",
-      danger: u.is_active,
-    });
-    if (!ok) return;
-    try {
-      await api.updateUserStatus(u.id, !u.is_active);
-      void swal.toastSuccess("อัปเดตสถานะผู้ใช้แล้ว");
-      setUsers(await api.listUsers());
-    } catch (err) {
-      void swal.alertError("ไม่สามารถอัปเดตสถานะได้", String(err));
     }
   };
 
@@ -290,46 +245,6 @@ export function SettingsPage({
     }
   };
 
-  const userCols: ColumnDef<UserInfo>[] = [
-    { key: "username", header: "ชื่อผู้ใช้", sortable: true, render: (u) => <span className="font-mono-num font-bold">{u.username}</span> },
-    { key: "full_name", header: "ชื่อ-นามสกุล", sortable: true, render: (u) => <span className="font-medium">{u.full_name}</span> },
-    {
-      key: "role",
-      header: "สิทธิ์",
-      sortable: true,
-      render: (u) => (
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${u.role === "admin" ? "bg-amber-100 text-amber-900" : "bg-stone-100 text-stone-700"}`}>
-          <Shield className="h-3 w-3" />
-          {u.role === "admin" ? "Admin" : "Operator"}
-        </span>
-      ),
-    },
-    {
-      key: "is_active",
-      header: "สถานะ",
-      sortable: true,
-      render: (u) => (
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${u.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"}`}>
-          {u.is_active ? "ใช้งานปกติ" : "ระงับแล้ว"}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "จัดการ",
-      align: "right",
-      render: (u) =>
-        u.id !== user.id ? (
-          <button
-            onClick={() => void handleToggleUser(u)}
-            className="rounded-xl border border-stone-200 px-3 py-1 text-xs font-semibold hover:bg-stone-100 cursor-pointer"
-          >
-            {u.is_active ? "ระงับสิทธิ์" : "เปิดใช้งาน"}
-          </button>
-        ) : null,
-    },
-  ];
-
   const auditCols: ColumnDef<AuditLogEntry>[] = [
     { key: "created_at", header: "วัน-เวลา", sortable: true, render: (l) => <span className="font-mono-num text-xs">{formatThaiDateTime(l.created_at)}</span> },
     { key: "username", header: "ผู้ใช้", sortable: true, render: (l) => <span className="font-semibold text-xs">{l.username}</span> },
@@ -368,29 +283,28 @@ export function SettingsPage({
 
   const menuGroups: {
     group: string;
-    items: { id: SettingsSection; label: string; icon: typeof Building2; adminOnly?: boolean; danger?: boolean }[];
+    items: { id: SettingsSection; label: string; icon: typeof Building2; allowed: boolean; danger?: boolean }[];
   }[] = [
     {
       group: "ทั่วไปและเอกสาร",
       items: [
-        { id: "mill", label: "ข้อมูลโรงสีข้าว", icon: Building2, adminOnly: true },
-        { id: "printing", label: "เอกสารและการพิมพ์", icon: Printer, adminOnly: true },
+        { id: "mill", label: "ข้อมูลโรงสีข้าว", icon: Building2, allowed: canGeneral },
+        { id: "printing", label: "เอกสารและการพิมพ์", icon: Printer, allowed: canGeneral },
       ],
     },
     {
       group: "บัญชีและความปลอดภัย",
       items: [
-        { id: "password", label: "เปลี่ยนรหัสผ่าน", icon: KeyRound },
-        { id: "users", label: "ผู้ใช้งานและสิทธิ์", icon: Users, adminOnly: true },
-        { id: "audit", label: "บันทึก Audit Log", icon: History, adminOnly: true },
-        { id: "errors", label: "บันทึกข้อผิดพลาด (Error Log)", icon: Bug, adminOnly: true },
+        { id: "password", label: "เปลี่ยนรหัสผ่าน", icon: KeyRound, allowed: true },
+        { id: "audit", label: "บันทึก Audit Log", icon: History, allowed: canAudit },
+        { id: "errors", label: "บันทึกข้อผิดพลาด (Error Log)", icon: Bug, allowed: canErrors },
       ],
     },
     {
       group: "ฐานข้อมูลและระบบ",
       items: [
-        { id: "backup", label: "สำรองและกู้คืนข้อมูล", icon: Database, adminOnly: true },
-        { id: "reset", label: "คืนค่าเริ่มต้นระบบ", icon: Trash2, adminOnly: true, danger: true },
+        { id: "backup", label: "สำรองและกู้คืนข้อมูล", icon: Database, allowed: canBackup },
+        { id: "reset", label: "คืนค่าเริ่มต้นระบบ", icon: Trash2, allowed: canReset, danger: true },
       ],
     },
   ];
@@ -400,14 +314,14 @@ export function SettingsPage({
       <div>
         <h1 className="text-2xl font-bold text-stone-900">การตั้งค่าระบบ</h1>
         <p className="text-sm text-stone-500">
-          จัดการข้อมูลโรงสี การพิมพ์ใบเสร็จ/บัตรคิว ความปลอดภัย การสำรองข้อมูล และการคืนค่าระบบ
+          จัดการข้อมูลโรงสี การพิมพ์ใบเสร็จ/บัตรคิว ผู้ใช้งานและสิทธิ์ การสำรองข้อมูล และการคืนค่าระบบ
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-3 rounded-2xl border border-stone-200/90 bg-white p-3 shadow-xs space-y-4">
           {menuGroups.map((g) => {
-            const visibleItems = g.items.filter((i) => !i.adminOnly || isAdmin);
+            const visibleItems = g.items.filter((i) => i.allowed);
             if (visibleItems.length === 0) return null;
             return (
               <div key={g.group}>
@@ -444,7 +358,7 @@ export function SettingsPage({
         </div>
 
         <div className="lg:col-span-9 space-y-4">
-          {section === "mill" && isAdmin && (
+          {section === "mill" && canGeneral && (
             <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs space-y-5">
               <div className="border-b border-stone-100 pb-3">
                 <h2 className="text-base font-bold text-stone-900">ข้อมูลโรงสีข้าว</h2>
@@ -479,7 +393,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "printing" && isAdmin && (
+          {section === "printing" && canGeneral && (
             <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs space-y-5">
               <div className="border-b border-stone-100 pb-3">
                 <h2 className="text-base font-bold text-stone-900">เอกสาร การคำนวณ และการพิมพ์</h2>
@@ -608,23 +522,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "users" && isAdmin && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-stone-900">ผู้ใช้งานและสิทธิ์การเข้าถึง</h2>
-                  <p className="text-xs text-stone-500">แยกสิทธิ์ Admin และ Operator (พนักงานชั่ง)</p>
-                </div>
-                <button onClick={() => setShowUserModal(true)} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer">
-                  <UserPlus className="h-4 w-4" />
-                  เพิ่มผู้ใช้งาน
-                </button>
-              </div>
-              <DataTable data={users} columns={userCols} rowKey={(u) => u.id} loading={loading} searchPlaceholder="ค้นหาชื่อผู้ใช้หรือชื่อ-นามสกุล..." />
-            </div>
-          )}
-
-          {section === "audit" && isAdmin && (
+          {section === "audit" && canAudit && (
             <div className="space-y-3">
               <div>
                 <h2 className="text-base font-bold text-stone-900">บันทึกประวัติการทำงาน (Audit Log)</h2>
@@ -634,7 +532,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "errors" && isAdmin && (
+          {section === "errors" && canErrors && (
             <div className="space-y-3">
               <div>
                 <h2 className="text-base font-bold text-stone-900">บันทึกข้อผิดพลาดของฐานข้อมูล (Error Log)</h2>
@@ -655,7 +553,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "backup" && isAdmin && (
+          {section === "backup" && canBackup && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -679,7 +577,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "reset" && isAdmin && (
+          {section === "reset" && canReset && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 text-xs text-amber-900 flex items-start gap-2.5">
                 <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
@@ -734,34 +632,6 @@ export function SettingsPage({
           )}
         </div>
       </div>
-
-      <Modal
-        open={showUserModal}
-        onClose={() => setShowUserModal(false)}
-        onSubmit={() => {
-          if (!saving) void handleCreateUser();
-        }}
-        title="เพิ่มบัญชีผู้ใช้งานใหม่"
-        footer={
-          <>
-            <button onClick={() => setShowUserModal(false)} className="rounded-xl border border-stone-300 px-4 py-2 text-sm cursor-pointer">ยกเลิก</button>
-            <button disabled={saving} onClick={() => void handleCreateUser()} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white cursor-pointer">
-              {saving && <Spinner />}
-              สร้างผู้ใช้งาน
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5">
-          <input value={newUsername} onChange={(e) => setNewUsername(e.target.value)} placeholder="ชื่อผู้ใช้ (ภาษาอังกฤษ)" className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm" />
-          <input value={newFullName} onChange={(e) => setNewFullName(e.target.value)} placeholder="ชื่อ-นามสกุล (แสดงบนใบเสร็จ)" className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm" />
-          <input type="password" value={newUserPw} onChange={(e) => setNewUserPw(e.target.value)} placeholder="รหัสผ่านเริ่มต้น (อย่างน้อย 4 ตัวอักษร)" className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm" />
-          <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as "operator" | "admin")} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm">
-            <option value="operator">พนักงานชั่งน้ำหนัก (Operator)</option>
-            <option value="admin">ผู้ดูแลระบบ (Admin)</option>
-          </select>
-        </div>
-      </Modal>
 
       <Modal
         open={resetMode !== null}

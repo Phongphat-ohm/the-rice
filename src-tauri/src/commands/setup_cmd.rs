@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::db::{with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
-use crate::security::auth::{hash_password, SessionUser};
+use crate::security::auth::{build_session_user, hash_password, SessionUser};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -37,7 +37,13 @@ pub struct InitialSetupRequest {
 #[tauri::command]
 pub fn get_setup_status(state: State<AppState>) -> AppResult<SetupStatus> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    let user_count: i64 = conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| r.get(0))?;
+    let user_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE r.is_super_admin = 1 OR u.role = 'admin'",
+        [],
+        |r| r.get(0),
+    )?;
     Ok(SetupStatus {
         is_initialized: user_count > 0,
     })
@@ -88,11 +94,22 @@ pub fn complete_initial_setup(
         "COMPLETE_INITIAL_SETUP",
         &admin_username,
         |tx| {
-            let existing_admins: i64 =
-                tx.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| r.get(0))?;
+            let existing_admins: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM users u
+                 LEFT JOIN roles r ON r.id = u.role_id
+                 WHERE r.is_super_admin = 1 OR u.role = 'admin'",
+                [],
+                |r| r.get(0),
+            )?;
             if existing_admins > 0 {
                 return Err(AppError::Validation("ระบบได้รับการตั้งค่าเริ่มต้นไปแล้ว".into()));
             }
+
+            let super_admin_role_id: i64 = tx.query_row(
+                "SELECT id FROM roles WHERE is_super_admin = 1 LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?;
 
             let settings_pairs = [
                 ("mill_name", mill_name.as_str()),
@@ -116,9 +133,9 @@ pub fn complete_initial_setup(
             }
 
             tx.execute(
-                "INSERT INTO users (username, password_hash, full_name, role, is_active, must_change_password, created_at)
-                 VALUES (?1, ?2, ?3, 'admin', 1, 0, ?4)",
-                params![admin_username, password_hash, admin_full_name, now],
+                "INSERT INTO users (username, password_hash, full_name, role, role_id, is_active, must_change_password, created_at)
+                 VALUES (?1, ?2, ?3, 'admin', ?4, 1, 0, ?5)",
+                params![admin_username, password_hash, admin_full_name, super_admin_role_id, now],
             )?;
             let admin_id = tx.last_insert_rowid();
 
@@ -144,6 +161,7 @@ pub fn complete_initial_setup(
                     ("M002", "ข้าวสารขาว 5%", "milled_rice", 21.0, "kg"),
                     ("B001", "ปลายข้าวเอวันเลิศ", "broken_rice", 14.5, "kg"),
                     ("R001", "รำละเอียด", "bran", 10.5, "kg"),
+                    ("R002", "รำหยาบ", "bran", 6.5, "kg"),
                     ("H001", "แกลบดิบ", "husk", 1.8, "kg"),
                 ];
                 for (code, name, cat, price, unit) in products {
@@ -155,13 +173,7 @@ pub fn complete_initial_setup(
                 }
             }
 
-            let created_user = SessionUser {
-                id: admin_id,
-                username: admin_username.clone(),
-                full_name: admin_full_name,
-                role: "admin".to_string(),
-                must_change_password: false,
-            };
+            let created_user = build_session_user(tx, admin_id)?;
 
             write_audit_log(
                 tx,

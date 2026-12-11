@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import {
   firstDayOfMonthIso,
   formatMoney,
@@ -22,14 +23,15 @@ import {
   todayIsoDate,
 } from "../lib/format";
 import { swal } from "../lib/swal";
-import type { GroupSummaryRow, ReportSummary } from "../types/models";
+import type { GroupSummaryRow, ReportSummary, SessionUser } from "../types/models";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Spinner } from "../components/Loading";
 import { ThaiDateInput } from "../components/ThaiDateInput";
 
 const PIE_COLORS = ["#b45309", "#047857", "#1d4ed8", "#d97706", "#7c3aed", "#be123c"];
 
-export function ReportsPage() {
+export function ReportsPage({ user }: { user: SessionUser }) {
+  const canExport = hasPermission(user, "reports.export");
   const [dateFrom, setDateFrom] = useState(firstDayOfMonthIso());
   const [dateTo, setDateTo] = useState(todayIsoDate());
   const [txType, setTxType] = useState("");
@@ -255,24 +257,26 @@ export function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            disabled={exporting}
-            onClick={() => void handleExportExcel()}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-          >
-            {exporting ? <Spinner /> : <FileSpreadsheet className="h-4 w-4" />}
-            Export Excel (.xlsx)
-          </button>
-          <button
-            disabled={exporting}
-            onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="h-4 w-4" />
-            Export CSV
-          </button>
-        </div>
+        {canExport && (
+          <div className="flex items-center gap-2">
+            <button
+              disabled={exporting}
+              onClick={() => void handleExportExcel()}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+            >
+              {exporting ? <Spinner /> : <FileSpreadsheet className="h-4 w-4" />}
+              Export Excel (.xlsx)
+            </button>
+            <button
+              disabled={exporting}
+              onClick={() => void handleExportCsv()}
+              className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
+            >
+              <Download className="h-4 w-4" />
+              Export CSV
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs flex flex-wrap gap-3 items-end">

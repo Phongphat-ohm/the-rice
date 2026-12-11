@@ -5,8 +5,8 @@ use thiserror::Error;
 pub enum AppError {
     #[error("ไม่ได้เข้าสู่ระบบ กรุณาเข้าสู่ระบบก่อนใช้งาน")]
     Unauthorized,
-    #[error("ไม่มีสิทธิ์เข้าถึงฟังก์ชันนี้ (ต้องใช้สิทธิ์ผู้ดูแลระบบ)")]
-    Forbidden,
+    #[error("ไม่มีสิทธิ์เข้าถึงฟังก์ชันนี้ ({0})")]
+    Forbidden(String),
     #[error("ข้อมูลไม่ถูกต้อง: {0}")]
     Validation(String),
     #[error("ไม่พบข้อมูล: {0}")]
