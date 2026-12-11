@@ -1,0 +1,1765 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Rice — แผนการพัฒนาระบบ Online (Hybrid Offline-First + Cloud Sync)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #fafaf9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f5f5f4;
+      --bg-hover: #efeeec;
+      --border-soft: #e7e5e4;
+      --border-strong: #d6d3d1;
+
+      --ink-primary: #1c1917;
+      --ink-secondary: #44403c;
+      --ink-muted: #57534e;
+
+      --accent: #b45309;
+      --accent-hover: #92400e;
+      --accent-soft: #fffbeb;
+      --accent-border: #fde68a;
+
+      --done-fg: #15803d;
+      --done-bg: #f0fdf4;
+      --done-border: #bbf7d0;
+
+      --progress-fg: #b45309;
+      --progress-bg: #fffbeb;
+      --progress-border: #fcd34d;
+
+      --blocked-fg: #b91c1c;
+      --blocked-bg: #fef2f2;
+      --blocked-border: #fecaca;
+
+      --pending-fg: #44403c;
+      --pending-bg: #f5f5f4;
+      --pending-border: #d6d3d1;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-card: 0 1px 2px rgba(28, 25, 23, 0.05);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background-color: var(--bg-page);
+      color: var(--ink-primary);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      background: var(--ink-primary);
+      color: #ffffff;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      z-index: 100;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .skip-link:focus {
+      left: 12px;
+    }
+
+    /* Top Header */
+    .topbar {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-soft);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-sm);
+      background: var(--ink-primary);
+      color: #fef3c7;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+
+    .brand-sub {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-subtle);
+      border-color: #a8a29e;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-danger {
+      color: var(--blocked-fg);
+      border-color: var(--blocked-border);
+      background: var(--bg-surface);
+    }
+
+    .btn-danger:hover {
+      background: var(--blocked-bg);
+    }
+
+    /* Main Layout */
+    .shell {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 272px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    /* Left Sidebar Rail */
+    .sidebar {
+      position: sticky;
+      top: 78px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+    }
+
+    .overall-box {
+      padding: 18px;
+    }
+
+    .overall-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 10px;
+    }
+
+    .overall-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .overall-pct {
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: -0.02em;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .progress-fill.complete {
+      background: var(--done-fg);
+    }
+
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .stat-cell {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+    }
+
+    .stat-cell-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: block;
+    }
+
+    .stat-cell-val {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .stat-cell-val.done { color: var(--done-fg); }
+    .stat-cell-val.progress { color: var(--progress-fg); }
+    .stat-cell-val.blocked { color: var(--blocked-fg); }
+
+    /* Phase Nav */
+    .phase-nav {
+      padding: 12px;
+    }
+
+    .phase-nav-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      padding: 4px 8px 8px;
+      margin: 0;
+    }
+
+    .phase-nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .phase-nav-btn {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      cursor: pointer;
+      font-family: inherit;
+      color: var(--ink-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .phase-nav-btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .phase-nav-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .phase-nav-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .phase-nav-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .phase-nav-pct {
+      font-size: 12px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .mini-track {
+      height: 4px;
+      background: var(--border-soft);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .mini-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+
+    .mini-fill.complete {
+      background: var(--done-fg);
+    }
+
+    /* Main Content Column */
+    .main-col {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* Architecture & Decisions Accordion */
+    .arch-details {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .arch-summary {
+      list-style: none;
+      padding: 16px 20px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 15px;
+      user-select: none;
+    }
+
+    .arch-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .arch-summary:hover {
+      background: var(--bg-subtle);
+    }
+
+    .arch-summary-hint {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .arch-body {
+      padding: 0 20px 20px;
+      border-top: 1px solid var(--border-soft);
+    }
+
+    .arch-diagram-wrap {
+      margin-top: 16px;
+      padding: 16px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+    }
+
+    .decision-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .decision-item {
+      padding: 12px 14px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+    }
+
+    .decision-k {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 2px;
+    }
+
+    .decision-v {
+      font-size: 13px;
+      color: var(--ink-primary);
+    }
+
+    /* Filter Toolbar */
+    .toolbar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .search-input {
+      flex: 1 1 220px;
+      min-width: 180px;
+      padding: 8px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--ink-primary);
+      background: var(--bg-surface);
+    }
+
+    .filter-select {
+      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      background: var(--bg-surface);
+      cursor: pointer;
+    }
+
+    .filter-count {
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-left: auto;
+    }
+
+    /* Phase Cards */
+    .phase-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      scroll-margin-top: 84px;
+    }
+
+    .phase-head {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #fcfcfb;
+    }
+
+    .phase-head-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .phase-code {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      margin-bottom: 6px;
+    }
+
+    .phase-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      line-height: 1.3;
+    }
+
+    .phase-goal {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    .phase-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .phase-progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .phase-progress-text {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      min-width: 96px;
+      text-align: right;
+    }
+
+    /* Task Rows */
+    .task-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .task-row {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border-soft);
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 14px;
+      align-items: start;
+      transition: background-color 0.12s ease;
+    }
+
+    .task-row:last-child {
+      border-bottom: none;
+    }
+
+    .task-row:hover {
+      background: #fafaf9;
+    }
+
+    .task-row.is-done {
+      background: #fbfdfb;
+    }
+
+    .task-row.is-done .task-title {
+      color: var(--ink-muted);
+      text-decoration: line-through;
+      text-decoration-color: #a8a29e;
+    }
+
+    .task-check {
+      width: 20px;
+      height: 20px;
+      margin-top: 3px;
+      accent-color: var(--done-fg);
+      cursor: pointer;
+    }
+
+    .task-main {
+      min-width: 0;
+    }
+
+    .task-title-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .task-id {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .task-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .layer-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+
+    .task-desc {
+      margin: 6px 0 8px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    .task-details-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 8px 16px;
+      margin-top: 8px;
+      padding: 10px 12px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+    }
+
+    .detail-label {
+      font-weight: 700;
+      color: var(--ink-secondary);
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 3px;
+    }
+
+    .file-chip {
+      font-size: 11.5px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      color: var(--ink-primary);
+      padding: 1px 6px;
+      border-radius: 4px;
+      word-break: break-all;
+    }
+
+    .task-note-wrap {
+      margin-top: 8px;
+    }
+
+    .task-note-input {
+      width: 100%;
+      padding: 6px 10px;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--ink-primary);
+      background: var(--bg-surface);
+    }
+
+    .task-note-input::placeholder {
+      color: #78716c;
+    }
+
+    .task-controls {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+
+    .status-select {
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+    }
+
+    .status-select[data-status="pending"] {
+      background: var(--pending-bg);
+      color: var(--pending-fg);
+      border-color: var(--pending-border);
+    }
+
+    .status-select[data-status="in_progress"] {
+      background: var(--progress-bg);
+      color: var(--progress-fg);
+      border-color: var(--progress-border);
+    }
+
+    .status-select[data-status="done"] {
+      background: var(--done-bg);
+      color: var(--done-fg);
+      border-color: var(--done-border);
+    }
+
+    .status-select[data-status="blocked"] {
+      background: var(--blocked-bg);
+      color: var(--blocked-fg);
+      border-color: var(--blocked-border);
+    }
+
+    .phase-footer {
+      padding: 12px 20px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border-soft);
+      font-size: 13px;
+      color: var(--ink-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .empty-state {
+      padding: 40px 24px;
+      text-align: center;
+      color: var(--ink-muted);
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--ink-primary);
+      color: #ffffff;
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(28, 25, 23, 0.25);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 60;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .shell {
+        grid-template-columns: 1fr;
+        padding: 16px;
+      }
+      .sidebar {
+        position: static;
+      }
+      .phase-nav-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar-inner {
+        padding: 12px 16px;
+      }
+      .task-row {
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+      .task-controls {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        justify-content: flex-start;
+      }
+    }
+
+    @media print {
+      .topbar-actions, .toolbar, .sidebar, .task-note-input, .btn {
+        display: none !important;
+      }
+      .shell {
+        grid-template-columns: 1fr;
+        padding: 0;
+      }
+      .phase-card {
+        break-inside: avoid;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">ข้ามไปยังเนื้อหาแผนงาน</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">TR</div>
+        <div>
+          <h1 class="brand-title">The Rice — แผนการพัฒนาระบบ Online</h1>
+          <p class="brand-sub">Hybrid Offline-First + Cloud Sync (Rust Axum + PostgreSQL) &amp; Web View · อัปเดตสถานะบันทึกอัตโนมัติในเบราว์เซอร์</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn" id="btn-export">Export JSON</button>
+        <button type="button" class="btn" id="btn-import">Import JSON</button>
+        <input type="file" id="file-import" accept="application/json" hidden />
+        <button type="button" class="btn" id="btn-print">พิมพ์ / PDF</button>
+        <button type="button" class="btn btn-danger" id="btn-reset">รีเซ็ตความคืบหน้า</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="สรุปความคืบหน้าและสารบัญ Phase">
+      <section class="panel overall-box" aria-live="polite">
+        <div class="overall-header">
+          <span class="overall-label">ความคืบหน้ารวมทั้งโครงการ</span>
+          <span class="overall-pct num" id="overall-pct">0%</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="overall-bar-wrap">
+          <div class="progress-fill" id="overall-bar" style="width: 0%"></div>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-cell">
+            <span class="stat-cell-label">เสร็จแล้ว</span>
+            <span class="stat-cell-val done num" id="stat-done">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-cell-label">กำลังทำ</span>
+            <span class="stat-cell-val progress num" id="stat-progress">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-cell-label">รอดำเนินการ</span>
+            <span class="stat-cell-val num" id="stat-pending">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-cell-label">ติดปัญหา</span>
+            <span class="stat-cell-val blocked num" id="stat-blocked">0</span>
+          </div>
+        </div>
+      </section>
+
+      <nav class="panel phase-nav" aria-label="นำทางตาม Phase">
+        <h2 class="phase-nav-title">รายการ Phase (0 – 7)</h2>
+        <ul class="phase-nav-list" id="phase-nav-list"></ul>
+      </nav>
+    </aside>
+
+    <main id="main-content" class="main-col">
+      <details class="arch-details" open>
+        <summary class="arch-summary">
+          <span>สรุปข้อตกลงสถาปัตยกรรมและแผนภาพระบบ (Agreed Architecture)</span>
+          <span class="arch-summary-hint">คลิกเพื่อพับ / ขยาย</span>
+        </summary>
+        <div class="arch-body">
+          <div class="arch-diagram-wrap">
+            <svg viewBox="0 0 920 270" width="100%" style="max-width: 920px; height: auto; display: block; margin: 0 auto;" role="img" aria-label="แผนภาพสถาปัตยกรรม Hybrid Offline-First และ Cloud Sync ของ The Rice">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#57534e" />
+                </marker>
+              </defs>
+              <!-- Mill Group -->
+              <rect x="12" y="14" width="290" height="242" rx="10" fill="#ffffff" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="28" y="38" font-size="13" font-weight="700" fill="#1c1917">โรงสีข้าว (Desktop Tauri v2 — Offline-First)</text>
+
+              <rect x="28" y="54" width="258" height="82" rx="8" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5" />
+              <text x="42" y="76" font-size="13" font-weight="700" fill="#1c1917">เครื่องชั่ง S1 (Station S1)</text>
+              <text x="42" y="96" font-size="11.5" fill="#44403c">Local SQLite + Outbox + Sync Worker</text>
+              <text x="42" y="114" font-size="11" fill="#b45309" font-family="JetBrains Mono, monospace">BUY-S1-256912-0001 / S1-Q001</text>
+
+              <rect x="28" y="152" width="258" height="86" rx="8" fill="#f5f5f4" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="42" y="174" font-size="13" font-weight="700" fill="#1c1917">เครื่องชั่ง S2 / ห้องบัญชี</text>
+              <text x="42" y="194" font-size="11.5" fill="#44403c">Local SQLite + Outbox + Sync Worker</text>
+              <text x="42" y="212" font-size="11" fill="#57534e" font-family="JetBrains Mono, monospace">BUY-S2-256912-0001 / S2-Q001</text>
+
+              <!-- Cloud Group -->
+              <rect x="356" y="14" width="296" height="242" rx="10" fill="#ffffff" stroke="#b45309" stroke-width="1.5" />
+              <text x="372" y="38" font-size="13" font-weight="700" fill="#b45309">Managed Cloud PaaS (Railway / Fly.io)</text>
+
+              <rect x="372" y="54" width="264" height="68" rx="8" fill="#fafaf9" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="386" y="76" font-size="13" font-weight="700" fill="#1c1917">the-rice-server (Rust Axum)</text>
+              <text x="386" y="96" font-size="11.5" fill="#44403c">JWT Auth · Sync Push/Pull · SSE · REST API</text>
+
+              <rect x="372" y="132" width="264" height="44" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5" />
+              <text x="386" y="159" font-size="12" font-weight="700" fill="#15803d">the-rice-core (Shared Rust Crate)</text>
+
+              <rect x="372" y="186" width="264" height="54" rx="8" fill="#f5f5f4" stroke="#a8a29e" stroke-width="1.5" />
+              <text x="386" y="209" font-size="13" font-weight="700" fill="#1c1917">Managed PostgreSQL</text>
+              <text x="386" y="227" font-size="11.5" fill="#44403c">mill_id · sync_events · Daily Backup / PITR</text>
+
+              <!-- Web View Group -->
+              <rect x="702" y="14" width="206" height="242" rx="10" fill="#ffffff" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="718" y="38" font-size="13" font-weight="700" fill="#1c1917">Web View (Browser)</text>
+
+              <rect x="718" y="54" width="174" height="108" rx="8" fill="#fafaf9" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="730" y="76" font-size="12.5" font-weight="700" fill="#1c1917">ผู้บริหาร / บัญชี</text>
+              <text x="730" y="96" font-size="11.5" fill="#44403c">• Read-Only Dashboard</text>
+              <text x="730" y="114" font-size="11.5" fill="#44403c">• รายงาน &amp; กราฟ</text>
+              <text x="730" y="132" font-size="11.5" fill="#44403c">• Export Excel/CSV/PDF</text>
+              <text x="730" y="150" font-size="11" fill="#15803d" font-weight="600">พร้อมเปิดโหมดจัดการข้อมูล</text>
+
+              <rect x="718" y="176" width="174" height="64" rx="8" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5" />
+              <text x="730" y="198" font-size="12" font-weight="700" fill="#92400e">HttpApiTransport</text>
+              <text x="730" y="216" font-size="11" fill="#44403c">แชร์ React UI เดิมผ่าน</text>
+              <text x="730" y="231" font-size="11" fill="#44403c">Capability Flags</text>
+
+              <!-- Arrows -->
+              <line x1="286" y1="92" x2="368" y2="86" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+              <line x1="286" y1="184" x2="368" y2="104" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+              <line x1="636" y1="88" x2="714" y2="88" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+
+              <text x="306" y="76" font-size="10.5" fill="#57534e">Push/Pull</text>
+              <text x="314" y="160" font-size="10.5" fill="#57534e">SSE</text>
+              <text x="652" y="78" font-size="10.5" fill="#57534e">REST/JWT</text>
+            </svg>
+          </div>
+
+          <div class="decision-grid">
+            <div class="decision-item">
+              <div class="decision-k">โหมดการทำงาน (Q1)</div>
+              <div class="decision-v">Hybrid Offline-First + Cloud Sync (เลือกใช้แบบ Offline ล้วนหรือเปิด Online Sync ได้)</div>
+            </div>
+            <div class="decision-item">
+              <div class="decision-k">ขอบเขตผู้ใช้งาน (Q2)</div>
+              <div class="decision-v">Single-Mill Multi-Device (1 โรงสีหลายเครื่อง) พร้อมเผื่อ <code class="mono">mill_id</code> สำหรับอนาคต</div>
+            </div>
+            <div class="decision-item">
+              <div class="decision-k">Backend &amp; Database (Q3)</div>
+              <div class="decision-v">Rust (Axum) + PostgreSQL แชร์ Business Logic ผ่าน <code class="mono">the-rice-core</code></div>
+            </div>
+            <div class="decision-item">
+              <div class="decision-k">เลขเอกสารข้ามเครื่อง (Q6)</div>
+              <div class="decision-v">Station Code (<code class="mono">BUY-S1-256912-0001</code>, <code class="mono">S1-Q001</code>) + UUIDv7 ไม่ชนกันตอนออฟไลน์</div>
+            </div>
+            <div class="decision-item">
+              <div class="decision-k">Sync &amp; Conflict Policy (Q7–Q8)</div>
+              <div class="decision-v">Push ทันที + SSE แจ้ง Pull + Polling 30s; Append-only Stock, Ticket State Machine + Conflict Queue, Master LWW</div>
+            </div>
+            <div class="decision-item">
+              <div class="decision-k">Auth, Web View &amp; Backup (Q9–Q13)</div>
+              <div class="decision-v">Local Argon2 + Cloud JWT/Device Token; Read-Only Web ก่อน (พร้อมขยายจัดการข้อมูล); Managed PG Backup/PITR + Re-sync แทน Local Restore</div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <section class="toolbar" aria-label="ค้นหาและกรองรายการงาน">
+        <input type="search" id="search-input" class="search-input" placeholder="ค้นหางาน, รหัส Task, ชื่อไฟล์ หรือเกณฑ์ตรวจรับ..." aria-label="ค้นหารายการงาน" />
+        <select id="filter-phase" class="filter-select" aria-label="กรองตาม Phase">
+          <option value="all">ทุก Phase</option>
+        </select>
+        <select id="filter-status" class="filter-select" aria-label="กรองตามสถานะ">
+          <option value="all">ทุกสถานะ</option>
+          <option value="pending">รอดำเนินการ</option>
+          <option value="in_progress">กำลังทำ</option>
+          <option value="done">เสร็จแล้ว</option>
+          <option value="blocked">ติดปัญหา</option>
+        </select>
+        <select id="filter-layer" class="filter-select" aria-label="กรองตามหมวดงาน">
+          <option value="all">ทุกหมวดงาน</option>
+          <option value="Backend / Rust">Backend / Rust</option>
+          <option value="Database / Sync">Database / Sync</option>
+          <option value="Desktop / Tauri">Desktop / Tauri</option>
+          <option value="Web / Frontend">Web / Frontend</option>
+          <option value="Infra / QA">Infra / QA</option>
+        </select>
+        <span class="filter-count num" id="filter-count">แสดง 0 รายการ</span>
+      </section>
+
+      <div id="phases-container"></div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const STORAGE_KEY = "therice_online_plan_state_v1";
+
+    const PLAN_PHASES = [
+      {
+        id: "phase-0",
+        code: "Phase 0",
+        title: "Foundation Hardening & Pre-Sync Bug Fixes",
+        goal: "ปิดช่องโหว่และ Technical Debt จาก DNA.md ที่จะทำให้ยอดสต็อก บิล หรือความปลอดภัยเพี้ยนเมื่อใช้งานหลายเครื่อง",
+        gate: "cargo test ผ่านทั้งหมด + ทดสอบเปลี่ยนชื่อสินค้าไม่แยกสต็อก + บิลจ่ายแล้วมี guard ก่อน void",
+        tasks: [
+          {
+            id: "0.1",
+            title: "แก้การจัดกลุ่มยอดสต็อกโกดังด้วย product_id",
+            layer: "Database / Sync",
+            desc: "ปรับ get_warehouse_stock_summary จากเดิมที่จัดกลุ่มด้วย product_name_snapshot เป็นการจัดกลุ่มด้วย COALESCE(product_id, product_name_snapshot) เพื่อไม่ให้การเปลี่ยนชื่อสินค้าแยกยอดสต็อกเป็น 2 แถวข้ามเครื่อง",
+            files: ["src-tauri/src/commands/warehouse_cmd.rs", "src-tauri/src/db/migrations.rs"],
+            criteria: "เปลี่ยนชื่อสินค้าใน MasterDataPage แล้วยอดคงเหลือใน WarehousePage ยังรวมเป็นรายการเดียวกัน"
+          },
+          {
+            id: "0.2",
+            title: "เพิ่ม Guard ป้องกันการ Void บิลที่จ่ายเงินแล้วแบบเงียบ",
+            layer: "Backend / Rust",
+            desc: "ปรับ ticket_cmd::void_ticket ให้ตรวจสอบ payment_status == 'paid' — บังคับให้ระบุเหตุผลคืนเงินหรือแยกสถานะ payment_status = 'voided' พร้อมบันทึก audit_logs ชัดเจน",
+            files: ["src-tauri/src/commands/ticket_cmd.rs"],
+            criteria: "ไม่สามารถปล่อยให้บิลที่ status='voided' ค้างค่า payment_status='paid' ในรายงานการเงิน"
+          },
+          {
+            id: "0.3",
+            title: "บังคับระบุ warehouse_id เมื่อปิดบิลตรง (Direct Completion)",
+            layer: "Backend / Rust",
+            desc: "บังคับตรวจ warehouse_id.is_some() ใน complete_ticket กรณี ticket_id: None ให้สอดคล้องกับ save_pending_ticket เพื่อไม่ให้เกิดบิลสำเร็จที่ไม่ลงบัญชี stock_movements",
+            files: ["src-tauri/src/commands/ticket_cmd.rs"],
+            criteria: "complete_ticket ที่ไม่ส่ง warehouse_id ถูกปฏิเสธด้วย Validation Error และมี Unit Test ยืนยัน"
+          },
+          {
+            id: "0.4",
+            title: "ล็อกสิทธิ์ get_settings และบังคับ must_change_password ฝั่ง Backend",
+            layer: "Backend / Rust",
+            desc: "แยก get_public_branding (คืนเฉพาะชื่อโรงสีสำหรับหน้า Login) ออกจาก get_settings (require_auth) เพื่อไม่ให้เปิดเผย mill_tax_id และ path บนเครื่องก่อนล็อกอิน พร้อมตรวจ must_change_password ใน require_auth",
+            files: ["src-tauri/src/commands/system_cmd.rs", "src-tauri/src/security/auth.rs", "src/App.tsx"],
+            criteria: "เรียก get_settings ก่อนล็อกอินไม่ได้ และผู้ใช้ที่ถูกรีเซ็ตรหัสผ่านต้องเปลี่ยนรหัสก่อนเรียกคำสั่งอื่น"
+          },
+          {
+            id: "0.5",
+            title: "ปรับ Query ช่วงวันที่ให้ใช้ Index และเพิ่ม Pagination",
+            layer: "Database / Sync",
+            desc: "เปลี่ยน substr(created_at, 1, 10) ใน ticket_cmd.rs และ report_cmd.rs เป็นเงื่อนไขช่วง RFC3339 (created_at >= ? AND created_at < ?) เพื่อให้ใช้ idx_tickets_type_date ได้จริง และเพิ่ม offset/cursor แทนการตัดที่ 5,000 แถว",
+            files: ["src-tauri/src/commands/ticket_cmd.rs", "src-tauri/src/commands/report_cmd.rs", "src/pages/ReportsPage.tsx"],
+            criteria: "EXPLAIN QUERY PLAN ใช้ idx_tickets_type_date และ Export รายงานเตือนหรือดึงครบเมื่อข้อมูลเกิน 5,000 แถว"
+          },
+          {
+            id: "0.6",
+            title: "ปรับเลขเวอร์ชันให้ตรงกันและแก้ open_file_in_os ข้าม OS",
+            layer: "Desktop / Tauri",
+            desc: "ปรับ version ใน package.json, Cargo.toml และ tauri.conf.json ให้ตรงกันเป็นชุดเดียว และจำกัดขอบเขต open_file_in_os ให้อยู่เฉพาะใน exports_dir พร้อมรองรับ macOS/Linux หรือใช้ tauri-plugin-opener",
+            files: ["package.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json", "src-tauri/src/commands/system_cmd.rs"],
+            criteria: "เลขเวอร์ชันตรงกันทุกไฟล์ และ open_file_in_os ปฏิเสธ path นอก exports_dir"
+          }
+        ]
+      },
+      {
+        id: "phase-1",
+        code: "Phase 1",
+        title: "Shared Core Extraction (the-rice-core Cargo Workspace)",
+        goal: "แยก Business Logic และความปลอดภัยจาก src-tauri ออกเป็น Shared Rust Crate เพื่อให้ Offline Desktop กับ Online Server ใช้สูตรคำนวณเดียวกัน 100%",
+        gate: "cargo test --workspace ผ่านทั้งหมด และแอป Tauri เดิมทำงานได้เหมือนเดิมทุกหน้าจอ",
+        tasks: [
+          {
+            id: "1.1",
+            title: "แปลงโครงสร้าง Rust เป็น Cargo Workspace",
+            layer: "Backend / Rust",
+            desc: "สร้าง Workspace Cargo.toml ที่ root หรือ src-tauri เพื่อจัดการ 3 crates: crates/the-rice-core, crates/the-rice-server และ src-tauri",
+            files: ["Cargo.toml", "crates/the-rice-core/Cargo.toml", "src-tauri/Cargo.toml"],
+            criteria: "รัน cargo check --workspace และ pnpm tauri build ผ่านโดยไม่มี warning ร้ายแรง"
+          },
+          {
+            id: "1.2",
+            title: "ย้าย Calculator, Auth/RBAC, DTOs และ AppError เข้า the-rice-core",
+            layer: "Backend / Rust",
+            desc: "ย้าย domain/calculator.rs, security/auth.rs (Argon2 + RBAC helpers), Ticket State Machine rules, Validation helpers และ Request/Response DTOs เข้า the-rice-core โดยไม่ผูกกับ Tauri หรือ rusqlite",
+            files: ["crates/the-rice-core/src/calculator.rs", "crates/the-rice-core/src/auth.rs", "crates/the-rice-core/src/models.rs", "crates/the-rice-core/src/error.rs"],
+            criteria: "src-tauri เรียกใช้ the_rice_core::* แทนโค้ดซ้ำเดิม และไม่มี dependency ของ tauri ใน the-rice-core"
+          },
+          {
+            id: "1.3",
+            title: "สร้างชุด Unit Test ครอบคลุม Domain Invariants ใน the-rice-core",
+            layer: "Infra / QA",
+            desc: "เพิ่ม Test สำหรับการคำนวณทุกโหมด (percent/kg, kg/ton, flat/per_ton, whole_baht/two_decimals), State Machine ของ weigh_tickets (pending_out -> completed -> voided) และ Conflict detection rules",
+            files: ["crates/the-rice-core/src/calculator.rs", "crates/the-rice-core/src/sync_rules.rs"],
+            criteria: "cargo test -p the-rice-core ผ่านครบทุกกรณีและครอบคลุม edge cases ของ Hybrid Conflict Policy"
+          }
+        ]
+      },
+      {
+        id: "phase-2",
+        code: "Phase 2",
+        title: "Sync-Ready Data Model & Station-Scoped Sequences",
+        goal: "อัปเกรด Schema ทั้ง SQLite และ PostgreSQL ให้รองรับ UUIDv7, mill_id, Station Code และ Transactional Outbox โดยไม่ทำลายฐานข้อมูลเดิม",
+        gate: "เปิดฐานข้อมูล therice.db เก่าได้แบบ Non-destructive + รัน PostgreSQL migrations ผ่านสมบูรณ์",
+        tasks: [
+          {
+            id: "2.1",
+            title: "เพิ่ม Sync Metadata Columns ใน SQLite แบบ Non-destructive",
+            layer: "Database / Sync",
+            desc: "เพิ่มคอลัมน์ uuid (UUIDv7 UNIQUE), mill_id, version (INTEGER DEFAULT 1), updated_at, deleted_at, synced_at, origin_device_id ในตารางหลักทั้ง 11 ตารางผ่าน ALTER TABLE guard พร้อม backfill UUID ให้แถวเดิม",
+            files: ["src-tauri/src/db/migrations.rs"],
+            criteria: "เปิด therice.db เวอร์ชันเก่าแล้วข้อมูลเดิมอยู่ครบทุกแถวและได้รับ UUIDv7 อัตโนมัติ"
+          },
+          {
+            id: "2.2",
+            title: "สร้างตาราง device_config, sync_outbox และ sync_conflicts ใน SQLite",
+            layer: "Database / Sync",
+            desc: "เพิ่มตาราง device_config (เก็บ mode, server_url, mill_id, station_code, device_id, tokens, last_pulled_cursor), sync_outbox (เก็บ event รอส่งขึ้น Cloud) และ sync_conflicts (เก็บรายการขัดแย้งให้ Admin ตัดสินใจ)",
+            files: ["src-tauri/src/db/migrations.rs", "src-tauri/src/db/mod.rs"],
+            criteria: "ตารางใหม่ถูกสร้างอัตโนมัติพร้อม Index สำหรับ query outbox ที่ยังไม่ถูกส่ง"
+          },
+          {
+            id: "2.3",
+            title: "อัปเกรด doc_sequences & queue_sequences ให้รองรับ Station Code",
+            layer: "Database / Sync",
+            desc: "ปรับรูปแบบเลขบิล/คิวเมื่อเปิดโหมด Online Sync เป็น BUY-S1-256912-0001 และ S1-Q001 (แยก counter ตาม station_code) ขณะที่โหมด Offline ล้วนยังคงรูปแบบเดิม BUY-256912-0001 / Q001 และ find_pending_by_code รองรับการค้นหาทั้ง '1' และ 'S1-Q001'",
+            files: ["src-tauri/src/db/mod.rs", "src-tauri/src/commands/ticket_cmd.rs"],
+            criteria: "เครื่อง S1 และ S2 ชั่งออฟไลน์พร้อมกันได้เลขไม่ซ้ำกัน 100% และค้นหาคิวผ่านบาร์โค้ด/คีย์ลัดได้เหมือนเดิม"
+          },
+          {
+            id: "2.4",
+            title: "ออกแบบและเขียน PostgreSQL Schema (sqlx Migrations)",
+            layer: "Database / Sync",
+            desc: "สร้างไฟล์ SQL migration ฝั่ง PostgreSQL สำหรับตารางธุรกิจทั้ง 11 ตาราง (คีย์หลัก uuid + mill_id) ร่วมกับตาราง mills, devices, refresh_tokens และ sync_events (seq BIGSERIAL เป็น cursor กลางสำหรับการ Pull)",
+            files: ["crates/the-rice-server/migrations/0001_init.sql"],
+            criteria: "sqlx migrate run ผ่านบน PostgreSQL 16+ พร้อม Composite Indexes ที่นำด้วย mill_id"
+          }
+        ]
+      },
+      {
+        id: "phase-3",
+        code: "Phase 3",
+        title: "Online Backend API Server (Rust Axum + PostgreSQL)",
+        goal: "พัฒนา Cloud Server กลางสำหรับยืนยันตัวตน, ลงทะเบียนเครื่องชั่ง, รับ-ส่งข้อมูล Sync แบบ Idempotent, แจ้งเตือน Real-time ผ่าน SSE และให้บริการ REST API สำหรับ Web View",
+        gate: "API Integration Tests บน PostgreSQL ผ่านครบทั้ง Auth, Push/Pull, Conflict Queue, SSE และ REST Read API",
+        tasks: [
+          {
+            id: "3.1",
+            title: "วางโครงสร้าง Axum HTTP Server, DB Pool, Tracing และ Middleware",
+            layer: "Backend / Rust",
+            desc: "สร้าง crates/the-rice-server ด้วย Axum, sqlx (Postgres), tower-http (CORS, compression, trace), rate limiting, graceful shutdown และ endpoint GET /health",
+            files: ["crates/the-rice-server/Cargo.toml", "crates/the-rice-server/src/main.rs", "crates/the-rice-server/src/state.rs"],
+            criteria: "Server รันขึ้นได้ด้วย ENV DATABASE_URL + JWT_SECRET และตอบกลับ /health พร้อมตรวจ DB connection"
+          },
+          {
+            id: "3.2",
+            title: "สร้างระบบ Cloud Auth, JWT Refresh Token และ Device Registration",
+            layer: "Backend / Rust",
+            desc: "สร้าง /api/v1/auth/login (ตรวจ Argon2 ผ่าน the-rice-core), /refresh (rotating refresh token), /logout และ /api/v1/devices/register (ผูก device_id กับ station_code เช่น S1, S2 ห้ามซ้ำในโรงสีเดียวกัน)",
+            files: ["crates/the-rice-server/src/routes/auth.rs", "crates/the-rice-server/src/middleware/auth.rs"],
+            criteria: "ออก JWT ที่มี mill_id, user_id, role, device_id ได้ถูกต้อง และปฏิเสธ station_code ซ้ำ"
+          },
+          {
+            id: "3.3",
+            title: "สร้าง Sync Push/Pull API ตาม Hybrid Conflict Policy",
+            layer: "Database / Sync",
+            desc: "สร้าง POST /api/v1/sync/push (รับ batch จาก outbox แบบ Idempotent ด้วย event_id/uuid): stock_movements & audit_logs ใช้ Append-only; weigh_tickets ตรวจ State Machine และส่ง conflict กลับหากขัดแย้ง (เช่น paid vs voided); Master Data ใช้ LWW พร้อมบันทึก sync_events และสร้าง GET /api/v1/sync/pull?cursor=<seq>",
+            files: ["crates/the-rice-server/src/routes/sync.rs", "crates/the-rice-server/src/services/sync_engine.rs"],
+            criteria: "ส่ง batch เดิมซ้ำไม่สร้างข้อมูลเบิ้ล, ตรวจจับ conflict ได้แม่นยำ และ pull คืน delta เรียงตาม seq"
+          },
+          {
+            id: "3.4",
+            title: "สร้าง Real-Time Notification Stream (SSE / WebSocket)",
+            layer: "Backend / Rust",
+            desc: "สร้าง GET /api/v1/sync/stream (SSE พร้อม JWT auth + heartbeat) ใช้ tokio::sync::broadcast แยก channel ตาม mill_id เพื่อส่งสัญญาณ { latest_seq, origin_device_id } ให้เครื่องอื่น Pull ข้อมูลทันที",
+            files: ["crates/the-rice-server/src/routes/stream.rs"],
+            criteria: "เมื่อเครื่อง S1 Push บิลสำเร็จ เครื่อง S2 ได้รับ SSE event ภายใน < 1 วินาที"
+          },
+          {
+            id: "3.5",
+            title: "สร้าง Direct REST API สำหรับ Web View และอนาคต Full Web Management",
+            layer: "Backend / Rust",
+            desc: "สร้าง endpoints ฝั่ง Read (/api/v1/dashboard, /reports, /tickets, /warehouses, /master, /settings) และเตรียมโครงสร้าง Write/Conflict endpoints (/api/v1/conflicts/:id/resolve, /payments, /master) โดยใช้ the-rice-core เดียวกัน",
+            files: ["crates/the-rice-server/src/routes/reports.rs", "crates/the-rice-server/src/routes/tickets.rs", "crates/the-rice-server/src/routes/master.rs"],
+            criteria: "Web View เรียกดู Dashboard, รายงาน, บิล และสต็อกได้ตรงกับ Desktop พร้อมตรวจสิทธิ์ RBAC ทุก endpoint"
+          }
+        ]
+      },
+      {
+        id: "phase-4",
+        code: "Phase 4",
+        title: "Desktop Hybrid Sync Engine & Online Mode UI (Tauri + React)",
+        goal: "ทำให้แอป Desktop Tauri ทำงานแบบ Offline-First ได้ลื่นไหลเหมือนเดิม แต่ Sync ข้อมูลกับ Cloud อัตโนมัติเมื่อเปิดโหมด Online พร้อม UI จัดการ Conflict และความปลอดภัยของ Backup",
+        gate: "ทดสอบ 2 เครื่องชั่งออฟไลน์พร้อมกันแล้วต่อเน็ต ข้อมูลครบตรงกันทั้ง 2 เครื่องและ UI อัปเดตอัตโนมัติ",
+        tasks: [
+          {
+            id: "4.1",
+            title: "เชื่อม Transactional Outbox Hook เข้ากับทุกคำสั่งเขียนใน SQLite",
+            layer: "Database / Sync",
+            desc: "ปรับคำสั่งเขียนข้อมูลทั้งหมด (ticket, warehouse, master, auth, settings) ให้บันทึก sync_outbox ใน Transaction เดียวกับข้อมูลจริง (Atomic) เมื่อ device_config.mode == 'online'",
+            files: ["src-tauri/src/db/mod.rs", "src-tauri/src/commands/ticket_cmd.rs", "src-tauri/src/commands/warehouse_cmd.rs", "src-tauri/src/commands/master_cmd.rs"],
+            criteria: "หาก Transaction Rollback จะไม่มีขยะค้างใน sync_outbox และถ้า Commit สำเร็จจะมี event รอส่งทันที"
+          },
+          {
+            id: "4.2",
+            title: "สร้าง Background Sync Worker (Immediate Push + SSE + 30s Fallback)",
+            layer: "Desktop / Tauri",
+            desc: "สร้าง Tokio background task ใน src-tauri/src/sync/ ที่รอสัญญาณจาก Outbox เพื่อ Push ทันที, เชื่อมต่อ SSE เพื่อ Pull ทันทีเมื่อเครื่องอื่นอัปเดต, มี Fallback Polling ทุก 30 วินาที, Exponential Backoff ตอนเน็ตหลุด และ emit Tauri events (sync:status, sync:data_updated, sync:conflict) ไปยัง React",
+            files: ["src-tauri/src/sync/mod.rs", "src-tauri/src/sync/worker.rs", "src-tauri/src/lib.rs"],
+            criteria: "ดึงสายแลนออกแล้วชั่งบิลได้ปกติ พอเสียบกลับระบบ Push อัตโนมัติและหน้า TradePage/Dashboard ของอีกเครื่องรีเฟรชเอง"
+          },
+          {
+            id: "4.3",
+            title: "สร้างหน้าเลือกโหมด Offline / Online Sync และตั้งค่า Station Code",
+            layer: "Web / Frontend",
+            desc: "อัปเดต SetupWizardPage (เพิ่มตัวเลือก Offline ล้วน vs เชื่อมต่อ Online Sync) และหน้า SettingsPage (ตั้งค่า Server URL, Station Code, สถานะอุปกรณ์, ปุ่ม Sync Now และสลับโหมด)",
+            files: ["src/pages/SetupWizardPage.tsx", "src/pages/SettingsPage.tsx", "src/lib/api.ts"],
+            criteria: "ผู้ใช้เลือกเปิดโหมด Online จากหน้า Setup หรือ Settings ได้โดยไม่ต้องแก้ไฟล์คอนฟิกเอง"
+          },
+          {
+            id: "4.4",
+            title: "เพิ่ม Sync Status Indicator และหน้า Conflict Resolution Queue",
+            layer: "Web / Frontend",
+            desc: "เพิ่มตัวบอกสถานะ Sync (ออนไลน์ / กำลังซิงค์ / ออฟไลน์ + จำนวนรายการค้างส่ง) ที่ TitleBar/Sidebar และเพิ่มแท็บ Conflict Queue ใน SettingsPage (เฉพาะ Admin) ให้ดูรายละเอียดความขัดแย้งและเลือกตัดสินใจได้",
+            files: ["src/components/TitleBar.tsx", "src/App.tsx", "src/pages/SettingsPage.tsx"],
+            criteria: "ผู้ใช้เห็นสถานะเน็ตและจำนวนบิลค้างส่งชัดเจนตลอดเวลา และ Admin กดแก้ Conflict แล้วอัปเดตทั้ง 2 ฝั่ง"
+          },
+          {
+            id: "4.5",
+            title: "บังคับใช้ระบบ Backup 2 ระดับและป้องกัน Local Restore ทับ Cloud",
+            layer: "Desktop / Tauri",
+            desc: "เมื่อเครื่องอยู่ในโหมด Online Sync ให้เปลี่ยนปุ่มกู้คืนไฟล์ .db เป็น 'Re-sync / สร้างฐานข้อมูลใหม่จาก Cloud' เพื่อกันข้อมูลเก่าทับ Cloud และล็อก reset_system ให้ต้องดำเนินการผ่าน Cloud Admin API เท่านั้น",
+            files: ["src-tauri/src/commands/system_cmd.rs", "src/pages/SettingsPage.tsx"],
+            criteria: "เครื่องโหมด Online ไม่สามารถกู้ไฟล์ .db เก่ามาดันทับ Cloud ได้ และสั่ง Re-sync จาก Cloud กลับมาครบถ้วน"
+          }
+        ]
+      },
+      {
+        id: "phase-5",
+        code: "Phase 5",
+        title: "Legacy Offline-to-Online Data Migration Tool (therice.db → Cloud)",
+        goal: "ให้โรงสีที่ใช้งาน The Rice แบบ Offline อยู่แล้วสามารถย้ายข้อมูลเดิมขึ้นระบบ Online ได้ครบถ้วนและตรวจสอบยอดได้ 100%",
+        gate: "นำเข้า therice.db จริงขึ้น PostgreSQL แล้วจำนวนบิล ยอดเงิน และยอดสต็อกทุกโกดังตรงกัน 100%",
+        tasks: [
+          {
+            id: "5.1",
+            title: "สร้าง Pre-Flight Validator สำหรับตรวจสอบ therice.db ก่อนอัปโหลด",
+            layer: "Database / Sync",
+            desc: "ตรวจสอบความสมบูรณ์ของไฟล์ SQLite (รัน migrations ล่าสุด, ตรวจ FK, ตรวจรหัสซ้ำ, กำหนด UUIDv7 และ mill_id ให้ข้อมูลเก่าทั้งหมดแบบ Deterministic พร้อมสร้าง backup ก่อนย้าย)",
+            files: ["src-tauri/src/sync/migration.rs"],
+            criteria: "สร้างรายงานสรุปจำนวนแถว ยอดซื้อ-ขายรวม และแจ้งเตือนหากพบข้อมูลผิดปกติก่อนเริ่มส่งขึ้น Cloud"
+          },
+          {
+            id: "5.2",
+            title: "สร้าง Idempotent Bulk Import Endpoint และ Migration Wizard UI",
+            layer: "Backend / Rust",
+            desc: "สร้าง POST /api/v1/migration/import (รับ Snapshot แบบแบ่ง chunk ภายใน Transaction) และหน้า Wizard ใน SettingsPage ('อัปเกรดขึ้นระบบ Online') แสดง Progress Bar ทีละขั้นตอน",
+            files: ["crates/the-rice-server/src/routes/migration.rs", "src/pages/SettingsPage.tsx"],
+            criteria: "หากเน็ตหลุดกลางทางสามารถกด Resume/Retry ได้โดยไม่เกิดข้อมูลซ้ำบน Cloud"
+          },
+          {
+            id: "5.3",
+            title: "สร้างรายงานตรวจสอบความตรงกันหลังย้ายข้อมูล (Parity Verification)",
+            layer: "Infra / QA",
+            desc: "เปรียบเทียบ checksum จำนวนแถว, SUM(net_amount) แยก buy/sell และ SUM(quantity_kg) รายโกดังระหว่าง Local SQLite กับ Cloud PostgreSQL ก่อนสลับ device_config เป็นโหมด Online Sync",
+            files: ["src-tauri/src/sync/migration.rs", "crates/the-rice-server/src/routes/migration.rs"],
+            criteria: "ระบบแสดงผลเทียบตัวเลข 2 ฝั่งตรงกัน 100% ก่อนยืนยันเปิดใช้งาน Online Sync"
+          }
+        ]
+      },
+      {
+        id: "phase-6",
+        code: "Phase 6",
+        title: "Web View (Read-Only ก่อน — พร้อมขยายสู่การจัดการบนเว็บ)",
+        goal: "เปิดให้ผู้บริหารและฝ่ายบัญชีดู Dashboard, รายงาน, Export Excel/CSV และพิมพ์ใบเสร็จ PDF ผ่าน Browser ได้ทันที โดยวางสถาปัตยกรรมให้เปิดโหมดจัดการข้อมูลบนเว็บได้โดยไม่ต้องรื้อโค้ด",
+        gate: "เปิด Web Build บน Browser (PC & Mobile) ล็อกอินดู Dashboard/Reports/PDF/Excel ได้ครบ และสลับ feature flag เพื่อรองรับ Write UI ได้",
+        tasks: [
+          {
+            id: "6.1",
+            title: "รีแฟกเตอร์ src/lib/api.ts เป็น Transport Adapter Pattern",
+            layer: "Web / Frontend",
+            desc: "แยก ApiTransport interface ออกเป็น TauriIpcTransport (เรียก invoke เดิม) และ HttpApiTransport (เรียก REST API + JWT Auto-refresh) พร้อม Capability Flags (isDesktop, readOnlyMode, capabilities)",
+            files: ["src/lib/api.ts", "src/lib/transport/tauriTransport.ts", "src/lib/transport/httpTransport.ts"],
+            criteria: "ทุก Page เรียก api.* เหมือนเดิมโดยไม่ต้องรู้ว่ารันบน Tauri หรือ Browser"
+          },
+          {
+            id: "6.2",
+            title: "สร้าง Web Build Target และ Read-Only Dashboard / Reports / PDF / Excel",
+            layer: "Web / Frontend",
+            desc: "เพิ่ม script build:web ใน package.json, ปรับการ Export Excel/CSV และ PDF ให้ดาวน์โหลดผ่าน Browser Blob เมื่อไม่ได้อยู่บน Tauri, ปรับ Navigation ให้รองรับหน้าจอมือถือ/แท็บเล็ต และซ่อน TitleBar ของ Desktop",
+            files: ["package.json", "vite.config.ts", "src/App.tsx", "src/pages/ReportsPage.tsx", "src/components/PdfReceiptModal.tsx"],
+            criteria: "pnpm run build:web สำเร็จ, เปิดบน Chrome/Safari มือถือและคอมได้, Export .xlsx/.csv และพรีวิวใบเสร็จ PDF ภาษาไทยได้ปกติ"
+          },
+          {
+            id: "6.3",
+            title: "วาง Capability Gates เตรียมพร้อมสำหรับเปิดโหมดจัดการข้อมูลบนเว็บ",
+            layer: "Web / Frontend",
+            desc: "ครอบปุ่ม/ฟอร์มแก้ไขข้อมูล (จ่ายเงิน, Master Data, โกดัง, ชั่งน้ำหนัก) ด้วย canWrite / feature flags ที่รับจาก Server Config เพื่อให้ในอนาคตสามารถเปิดการจัดการข้อมูลบนเว็บได้โดยไม่ต้องเขียนหน้าจอใหม่",
+            files: ["src/App.tsx", "src/pages/TradePage.tsx", "src/pages/PaymentsPage.tsx", "src/pages/MasterDataPage.tsx"],
+            criteria: "ในโหมด Read-Only ปุ่มเขียนถูกซ่อน/ปิดอย่างเรียบร้อย และเมื่อเปิด flag ในโหมดทดสอบสามารถเรียก REST API ได้ตรงตามสัญญา"
+          }
+        ]
+      },
+      {
+        id: "phase-7",
+        code: "Phase 7",
+        title: "Managed Cloud PaaS Deployment, CI/CD & E2E Verification",
+        goal: "นำระบบ Online Backend และ Web View ขึ้น Managed PaaS พร้อม Automated Backup, CI/CD และชุดทดสอบจำลองการทำงานหลายเครื่องแบบครบวงจร",
+        gate: "Production API + Managed Postgres + Web View ออนไลน์ผ่าน HTTPS, CI เขียวทั้งหมด และเอกสารอัปเดตครบ",
+        tasks: [
+          {
+            id: "7.1",
+            title: "สร้าง Multi-Stage Dockerfile และไฟล์ตั้งค่า Managed PaaS",
+            layer: "Infra / QA",
+            desc: "เขียน Dockerfile (Rust release build ขนาดเล็ก) พร้อมไฟล์คอนฟิกสำหรับ Railway / Fly.io / Render, ตั้งค่า Managed PostgreSQL + Automated Daily Backup & PITR และการรัน sqlx migrate อัตโนมัติตอน Deploy",
+            files: ["Dockerfile", "railway.toml", ".env.example"],
+            criteria: "Deploy the-rice-server ขึ้น Staging/Production ได้สำเร็จและเข้าถึง /health ผ่าน HTTPS"
+          },
+          {
+            id: "7.2",
+            title: "Deploy Web View พร้อมตั้งค่า HTTPS, CORS และ Security Headers",
+            layer: "Infra / QA",
+            desc: "Deploy dist-web ขึ้น Static Hosting (Cloudflare Pages / Vercel / PaaS), ตั้งค่า CORS อนุญาตเฉพาะ Origin ที่กำหนด และตั้ง CSP ให้รองรับ pdfmake blob/data URLs",
+            files: ["public/_headers", "crates/the-rice-server/src/main.rs"],
+            criteria: "Web View เปิดผ่านโดเมน HTTPS ได้จริง, ไม่มี CORS error และพรีวิว PDF ไม่ติด CSP"
+          },
+          {
+            id: "7.3",
+            title: "ตั้งค่า GitHub Actions CI และชุดทดสอบ Multi-Device Offline Sync Simulation",
+            layer: "Infra / QA",
+            desc: "สร้าง CI pipeline รัน cargo test --workspace, pnpm build, pnpm build:web และ Integration Test จำลองเครื่อง S1 + S2 ชั่งออฟไลน์พร้อมกัน → ต่อเน็ต → ตรวจยอดสต็อก, เลขบิล, Conflict Queue และ Migration Parity",
+            files: [".github/workflows/ci.yml", "crates/the-rice-server/tests/sync_simulation.rs"],
+            criteria: "CI ผ่านครบทุก Job บน Pull Request และจำลอง Conflict + Recovery ได้อัตโนมัติ"
+          },
+          {
+            id: "7.4",
+            title: "อัปเดตเอกสารระบบทั้งหมด (README, docs/, DNA.md)",
+            layer: "Infra / QA",
+            desc: "อัปเดตคู่มือการใช้งานโหมด Online/Offline, คู่มือการติดตั้ง PaaS และ Recovery Runbook (กรณีเครื่องชั่งพังและต้องการ Re-sync จาก Cloud) รวมถึงอัปเดต DNA.md",
+            files: ["README.md", "docs/architecture-and-api.md", "docs/operations-guide.md", "DNA.md"],
+            criteria: "เอกสารทุกไฟล์สะท้อนสถาปัตยกรรม Online Sync และ Web View ตรงกับโค้ดจริง"
+          }
+        ]
+      }
+    ];
+
+    const STATUS_LABELS = {
+      pending: "รอดำเนินการ",
+      in_progress: "กำลังทำ",
+      done: "เสร็จแล้ว",
+      blocked: "ติดปัญหา"
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return { statuses: {}, notes: {} };
+        const parsed = JSON.parse(raw);
+        return {
+          statuses: parsed && typeof parsed.statuses === "object" ? parsed.statuses : {},
+          notes: parsed && typeof parsed.notes === "object" ? parsed.notes : {}
+        };
+      } catch {
+        return { statuses: {}, notes: {} };
+      }
+    }
+
+    let state = loadState();
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        showToast("ไม่สามารถบันทึกลง localStorage ได้ กรุณาใช้ปุ่ม Export JSON");
+      }
+    }
+
+    function getStatus(taskId) {
+      return state.statuses[taskId] || "pending";
+    }
+
+    function setStatus(taskId, status) {
+      state.statuses[taskId] = status;
+      saveState();
+      render();
+    }
+
+    function setNote(taskId, note) {
+      if (note.trim() === "") {
+        delete state.notes[taskId];
+      } else {
+        state.notes[taskId] = note;
+      }
+      saveState();
+    }
+
+    function setPhaseAllStatus(phaseId, status) {
+      const phase = PLAN_PHASES.find((p) => p.id === phaseId);
+      if (!phase) return;
+      phase.tasks.forEach((t) => {
+        state.statuses[t.id] = status;
+      });
+      saveState();
+      render();
+      showToast(`อัปเดตทุกงานใน ${phase.code} เป็น "${STATUS_LABELS[status]}" แล้ว`);
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function populatePhaseFilter() {
+      const sel = document.getElementById("filter-phase");
+      PLAN_PHASES.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = `${p.code}: ${p.title}`;
+        sel.appendChild(opt);
+      });
+    }
+
+    function renderSummaryAndNav() {
+      let total = 0;
+      let done = 0;
+      let inProgress = 0;
+      let pending = 0;
+      let blocked = 0;
+
+      const navList = document.getElementById("phase-nav-list");
+      navList.innerHTML = "";
+      const activePhaseFilter = document.getElementById("filter-phase").value;
+
+      PLAN_PHASES.forEach((phase) => {
+        let pDone = 0;
+        phase.tasks.forEach((t) => {
+          total++;
+          const st = getStatus(t.id);
+          if (st === "done") { done++; pDone++; }
+          else if (st === "in_progress") inProgress++;
+          else if (st === "blocked") blocked++;
+          else pending++;
+        });
+
+        const pPct = phase.tasks.length ? Math.round((pDone / phase.tasks.length) * 100) : 0;
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "phase-nav-btn" + (activePhaseFilter === phase.id ? " active" : "");
+        btn.innerHTML = `
+          <span class="phase-nav-row">
+            <span class="phase-nav-name">${escapeHtml(phase.code)} · ${escapeHtml(phase.title)}</span>
+            <span class="phase-nav-pct num">${pDone}/${phase.tasks.length}</span>
+          </span>
+          <span class="mini-track"><span class="mini-fill ${pPct === 100 ? "complete" : ""}" style="width: ${pPct}%"></span></span>
+        `;
+        btn.addEventListener("click", () => {
+          const target = document.getElementById(phase.id);
+          if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else {
+            document.getElementById("filter-phase").value = "all";
+            document.getElementById("filter-status").value = "all";
+            document.getElementById("filter-layer").value = "all";
+            document.getElementById("search-input").value = "";
+            render();
+            setTimeout(() => {
+              const el = document.getElementById(phase.id);
+              if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 30);
+          }
+        });
+        li.appendChild(btn);
+        navList.appendChild(li);
+      });
+
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      document.getElementById("overall-pct").textContent = `${pct}%`;
+      const bar = document.getElementById("overall-bar");
+      bar.style.width = `${pct}%`;
+      bar.classList.toggle("complete", pct === 100);
+      document.getElementById("overall-bar-wrap").setAttribute("aria-valuenow", String(pct));
+
+      document.getElementById("stat-done").textContent = String(done);
+      document.getElementById("stat-progress").textContent = String(inProgress);
+      document.getElementById("stat-pending").textContent = String(pending);
+      document.getElementById("stat-blocked").textContent = String(blocked);
+    }
+
+    function renderPhases() {
+      const query = document.getElementById("search-input").value.trim().toLowerCase();
+      const phaseFilter = document.getElementById("filter-phase").value;
+      const statusFilter = document.getElementById("filter-status").value;
+      const layerFilter = document.getElementById("filter-layer").value;
+
+      const container = document.getElementById("phases-container");
+      container.innerHTML = "";
+      let visibleTasks = 0;
+
+      PLAN_PHASES.forEach((phase) => {
+        if (phaseFilter !== "all" && phase.id !== phaseFilter) return;
+
+        const filteredTasks = phase.tasks.filter((t) => {
+          const st = getStatus(t.id);
+          if (statusFilter !== "all" && st !== statusFilter) return false;
+          if (layerFilter !== "all" && t.layer !== layerFilter) return false;
+          if (query) {
+            const hay = [
+              t.id,
+              t.title,
+              t.desc,
+              t.layer,
+              t.criteria,
+              ...(t.files || []),
+              state.notes[t.id] || ""
+            ].join(" ").toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+
+        if (filteredTasks.length === 0) return;
+        visibleTasks += filteredTasks.length;
+
+        const pDone = phase.tasks.filter((t) => getStatus(t.id) === "done").length;
+        const pPct = Math.round((pDone / phase.tasks.length) * 100);
+        const allDone = pDone === phase.tasks.length;
+
+        const section = document.createElement("section");
+        section.className = "phase-card";
+        section.id = phase.id;
+
+        section.innerHTML = `
+          <div class="phase-head">
+            <div class="phase-head-top">
+              <div>
+                <span class="phase-code">${escapeHtml(phase.code)}</span>
+                <h2 class="phase-title">${escapeHtml(phase.title)}</h2>
+                <p class="phase-goal">${escapeHtml(phase.goal)}</p>
+              </div>
+              <div class="phase-meta">
+                <button type="button" class="btn ${allDone ? "" : "btn-primary"}" data-phase-toggle="${phase.id}">
+                  ${allDone ? "รีเซ็ต Phase นี้" : "ทำเครื่องหมายเสร็จทั้ง Phase"}
+                </button>
+              </div>
+            </div>
+            <div class="phase-progress-wrap">
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-fill ${pPct === 100 ? "complete" : ""}" style="width: ${pPct}%"></div>
+              </div>
+              <span class="phase-progress-text num">${pDone}/${phase.tasks.length} (${pPct}%)</span>
+            </div>
+          </div>
+          <div class="task-list"></div>
+          <div class="phase-footer">
+            <span><strong>เกณฑ์ปิด Phase (Exit Gate):</strong> ${escapeHtml(phase.gate)}</span>
+          </div>
+        `;
+
+        section.querySelector("[data-phase-toggle]").addEventListener("click", () => {
+          setPhaseAllStatus(phase.id, allDone ? "pending" : "done");
+        });
+
+        const taskListEl = section.querySelector(".task-list");
+
+        filteredTasks.forEach((task) => {
+          const st = getStatus(task.id);
+          const note = state.notes[task.id] || "";
+          const row = document.createElement("article");
+          row.className = "task-row" + (st === "done" ? " is-done" : "");
+
+          const filesHtml = (task.files || [])
+            .map((f) => `<code class="file-chip mono">${escapeHtml(f)}</code>`)
+            .join("");
+
+          row.innerHTML = `
+            <input type="checkbox" class="task-check" aria-label="ทำเครื่องหมายงาน ${escapeHtml(task.id)} เสร็จแล้ว" ${st === "done" ? "checked" : ""} />
+            <div class="task-main">
+              <div class="task-title-line">
+                <span class="task-id mono">${escapeHtml(task.id)}</span>
+                <h3 class="task-title">${escapeHtml(task.title)}</h3>
+                <span class="layer-tag">${escapeHtml(task.layer)}</span>
+              </div>
+              <p class="task-desc">${escapeHtml(task.desc)}</p>
+              <div class="task-details-grid">
+                <div>
+                  <span class="detail-label">ไฟล์ที่เกี่ยวข้อง</span>
+                  <div class="file-chips">${filesHtml}</div>
+                </div>
+                <div>
+                  <span class="detail-label">เกณฑ์ตรวจรับ (Acceptance Criteria)</span>
+                  <span>${escapeHtml(task.criteria)}</span>
+                </div>
+              </div>
+              <div class="task-note-wrap">
+                <input type="text" class="task-note-input" placeholder="บันทึกเพิ่มเติม (เช่น commit hash, ผู้รับผิดชอบ, หรือหมายเหตุปัญหา)..." value="${escapeHtml(note)}" aria-label="บันทึกเพิ่มเติมสำหรับงาน ${escapeHtml(task.id)}" />
+              </div>
+            </div>
+            <div class="task-controls">
+              <select class="status-select" data-status="${st}" aria-label="สถานะของงาน ${escapeHtml(task.id)}">
+                <option value="pending" ${st === "pending" ? "selected" : ""}>รอดำเนินการ</option>
+                <option value="in_progress" ${st === "in_progress" ? "selected" : ""}>กำลังทำ</option>
+                <option value="done" ${st === "done" ? "selected" : ""}>เสร็จแล้ว</option>
+                <option value="blocked" ${st === "blocked" ? "selected" : ""}>ติดปัญหา</option>
+              </select>
+            </div>
+          `;
+
+          row.querySelector(".task-check").addEventListener("change", (e) => {
+            setStatus(task.id, e.target.checked ? "done" : "pending");
+          });
+
+          row.querySelector(".status-select").addEventListener("change", (e) => {
+            setStatus(task.id, e.target.value);
+          });
+
+          row.querySelector(".task-note-input").addEventListener("input", (e) => {
+            setNote(task.id, e.target.value);
+          });
+
+          taskListEl.appendChild(row);
+        });
+
+        container.appendChild(section);
+      });
+
+      document.getElementById("filter-count").textContent = `แสดง ${visibleTasks} รายการ`;
+
+      if (visibleTasks === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <p>ไม่พบรายการงานที่ตรงกับเงื่อนไขการค้นหาหรือตัวกรองที่เลือก</p>
+          </div>
+        `;
+      }
+    }
+
+    function render() {
+      renderSummaryAndNav();
+      renderPhases();
+    }
+
+    // Export / Import / Reset / Print
+    document.getElementById("btn-export").addEventListener("click", () => {
+      const payload = {
+        project: "The Rice — Online Mode Plan",
+        exportedAt: new Date().toISOString(),
+        statuses: state.statuses,
+        notes: state.notes
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `therice-online-plan-progress-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("ดาวน์โหลดไฟล์สถานะความคืบหน้า (JSON) แล้ว");
+    });
+
+    document.getElementById("btn-import").addEventListener("click", () => {
+      document.getElementById("file-import").click();
+    });
+
+    document.getElementById("file-import").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed.statuses !== "object") {
+          throw new Error("invalid format");
+        }
+        state = {
+          statuses: parsed.statuses || {},
+          notes: parsed.notes || {}
+        };
+        saveState();
+        render();
+        showToast("นำเข้าสถานะความคืบหน้าจาก JSON สำเร็จ");
+      } catch {
+        showToast("ไฟล์ JSON ไม่ถูกต้อง ไม่สามารถนำเข้าได้");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    document.getElementById("btn-print").addEventListener("click", () => {
+      window.print();
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      if (!window.confirm("ต้องการล้างสถานะความคืบหน้าและบันทึกทั้งหมดกลับเป็น 'รอดำเนินการ' หรือไม่?")) return;
+      state = { statuses: {}, notes: {} };
+      saveState();
+      render();
+      showToast("รีเซ็ตสถานะความคืบหน้าทั้งหมดแล้ว");
+    });
+
+    ["search-input", "filter-phase", "filter-status", "filter-layer"].forEach((id) => {
+      const evt = id === "search-input" ? "input" : "change";
+      document.getElementById(id).addEventListener(evt, render);
+    });
+
+    populatePhaseFilter();
+    render();
+  </script>
+</body>
+</html>
