@@ -154,3 +154,14 @@ the-rice/
 - **ไฟล์สำรองอัตโนมัติและสำรองด้วยตนเอง**: `%LOCALAPPDATA%\com.therice.app\backups\`
 - **ไฟล์รายงานที่ Export (`.xlsx`, `.csv`)**: `%LOCALAPPDATA%\com.therice.app\exports\`
 - **ไฟล์บันทึกข้อผิดพลาด (Error Log)**: `%LOCALAPPDATA%\com.therice.app\logs\error.log`
+
+---
+
+## เอกสารเพิ่มเติม (Documentation)
+
+- [สารบัญเอกสารทั้งหมด (`docs/README.md`)](./docs/README.md)
+- [คู่มือการใช้งาน (`docs/user-guide.md`)](./docs/user-guide.md)
+- [สถาปัตยกรรมและ Tauri IPC API (`docs/architecture-and-api.md`)](./docs/architecture-and-api.md)
+- [โครงสร้างฐานข้อมูล (`docs/database-schema.md`)](./docs/database-schema.md)
+- [คู่มือติดตั้งและดูแลระบบ (`docs/operations-guide.md`)](./docs/operations-guide.md)
+- [Project DNA (`DNA.md`)](./DNA.md)

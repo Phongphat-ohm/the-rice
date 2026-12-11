@@ -1,0 +1,138 @@
+# โครงสร้างฐานข้อมูล (Database Schema)
+
+ฐานข้อมูลของ **The Rice** ใช้ **SQLite** (แบบ embedded ผ่าน `rusqlite` `0.32` feature `bundled`, `backup`) จัดเก็บที่ `%LOCALAPPDATA%\com.therice.app\db\therice.db` โดยนิยาม Schema และ Migration อยู่ใน `src-tauri/src/db/migrations.rs`
+
+---
+
+## 1. การตั้งค่าการเชื่อมต่อ SQLite (`db/mod.rs`)
+
+ทุกครั้งที่เปิดการเชื่อมต่อ (`open_connection`) ระบบจะกำหนด PRAGMA ดังนี้:
+- `PRAGMA journal_mode = WAL;` — รองรับการอ่านและทำ Online Backup ควบคู่กับการเขียน
+- `PRAGMA foreign_keys = ON;` — บังคับใช้ Foreign Key constraints
+- `PRAGMA synchronous = NORMAL;` — สมดุลระหว่างความปลอดภัยของข้อมูลกับความเร็วบน WAL
+- `busy_timeout = 5 seconds` — รอ lock หากมี thread สำรองข้อมูลทำงานพร้อมกัน
+
+---
+
+## 2. แผนภาพความสัมพันธ์ (ER Overview)
+
+```text
+warehouses (id) ◄───────── products (default_warehouse_id)
+     ▲                           ▲
+     │ (warehouse_id)            │ (product_id)
+     ├──────────────┐            │
+     │              ▼            │
+stock_movements   weigh_tickets ─┴──► companies (company_id)
+
+ตารางอิสระ (ไม่มี FK):
+- users
+- doc_sequences
+- queue_sequences
+- app_settings
+- audit_logs
+- error_logs
+```
+
+---
+
+## 3. รายละเอียดตารางทั้งหมด (11 ตาราง)
+
+### 3.1 `users` — บัญชีผู้ใช้งาน
+| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+| :--- | :--- | :--- | :--- |
+| `id` | `INTEGER` | PK AUTOINCREMENT | รหัสผู้ใช้ |
+| `username` | `TEXT` | NOT NULL UNIQUE | ชื่อผู้ใช้ (เก็บเป็นตัวพิมพ์เล็ก) |
+| `password_hash` | `TEXT` | NOT NULL | รหัสผ่านที่เข้ารหัสด้วย Argon2id |
+| `full_name` | `TEXT` | NOT NULL | ชื่อ-นามสกุลที่แสดงในระบบและเอกสาร |
+| `role` | `TEXT` | CHECK (`admin`, `operator`) | บทบาทสิทธิ์การใช้งาน |
+| `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน (`1` เปิด, `0` ระงับ) |
+| `must_change_password` | `INTEGER` | DEFAULT `0` | บังคับแจ้งเตือนเปลี่ยนรหัสผ่านหลังรีเซ็ต |
+| `created_at` | `TEXT` | NOT NULL | เวลาสร้าง (RFC3339) |
+
+### 3.2 `companies` — บริษัทคู่ค้า / เกษตรกร
+| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+| :--- | :--- | :--- | :--- |
+| `id` | `INTEGER` | PK AUTOINCREMENT | รหัสอ้างอิง |
+| `code` | `TEXT` | NOT NULL UNIQUE | รหัสบริษัท (ตัวพิมพ์ใหญ่) |
+| `name` | `TEXT` | NOT NULL | ชื่อบริษัท/คู่ค้า |
+| `phone`, `address`, `tax_id` | `TEXT` | DEFAULT `''` | ข้อมูลติดต่อและเลขผู้เสียภาษี |
+| `company_type` | `TEXT` | CHECK (`supplier`, `buyer`, `both`) | ประเภทคู่ค้า |
+| `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน |
+| `created_at` | `TEXT` | NOT NULL | เวลาสร้าง (RFC3339) |
+
+### 3.3 `warehouses` — โกดัง / คลังสินค้า
+| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+| :--- | :--- | :--- | :--- |
+| `id` | `INTEGER` | PK AUTOINCREMENT | รหัสโกดัง |
+| `code` | `TEXT` | NOT NULL UNIQUE | รหัสโกดัง (เช่น `WH01`) |
+| `name` | `TEXT` | NOT NULL | ชื่อโกดัง |
+| `location` | `TEXT` | DEFAULT `''` | ที่ตั้ง |
+| `capacity_tons` | `REAL` | DEFAULT `0` | ความจุ (ตัน) |
+| `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน |
+| `created_at` | `TEXT` | NOT NULL | เวลาสร้าง |
+
+### 3.4 `products` — รายการสินค้า
+| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+| :--- | :--- | :--- | :--- |
+| `id` | `INTEGER` | PK AUTOINCREMENT | รหัสสินค้า |
+| `code` | `TEXT` | NOT NULL UNIQUE | รหัสสินค้า (เช่น `P001`) |
+| `name` | `TEXT` | NOT NULL | ชื่อสินค้า |
+| `category` | `TEXT` | CHECK (`paddy`, `milled_rice`, `broken_rice`, `bran`, `husk`, `other`) | หมวดหมู่ |
+| `default_price` | `REAL` | DEFAULT `0` | ราคาเริ่มต้น |
+| `default_price_unit` | `TEXT` | CHECK (`kg`, `ton`) | หน่วยราคาเริ่มต้น |
+| `default_warehouse_id` | `INTEGER` | FK → `warehouses(id)` | โกดังเริ่มต้น |
+| `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน |
+| `created_at` | `TEXT` | NOT NULL | เวลาสร้าง |
+
+### 3.5 `weigh_tickets` — ใบชั่งน้ำหนักและบิลซื้อขาย
+เก็บทั้ง Foreign Key (`company_id`, `product_id`, `warehouse_id`) และ **Snapshot Columns** (`company_name_snapshot`, `product_name_snapshot`, `product_category_snapshot`, `warehouse_name_snapshot`) เพื่อรักษาชื่อเดิมในประวัติเอกสารแม้มีการแก้ไขข้อมูลหลักในภายหลัง
+
+- **คอลัมน์ระบุตัวตนและสถานะ**: `id`, `ticket_no` (UNIQUE), `queue_code`, `transaction_type` (`buy`/`sell`), `status` (`pending_out`/`completed`/`voided`), `license_plate`
+- **เวลา**: `time_in`, `time_out`, `created_at`, `updated_at`
+- **เงื่อนไขและผลคำนวณ**: `weight_deduct_value`, `weight_deduct_mode` (`percent`/`kg`), `unit_price`, `price_unit` (`kg`/`ton`), `money_deduct_value`, `money_deduct_mode` (`flat`/`per_ton`), `weight_in`, `weight_out`, `net_weight`, `weight_deduct_amount`, `remaining_weight`, `gross_amount`, `money_deduct_amount`, `net_amount`, `remarks`
+- **การเงิน**: `payment_status` (`unpaid`/`paid`), `payment_method` (`''`/`cash`/`transfer`/`cheque`), `payment_reference`, `paid_at`, `paid_by`
+- **การยกเลิก**: `void_reason`, `voided_by`, `voided_at`
+- **ผู้บันทึก**: `created_by`
+
+### 3.6 `stock_movements` — บัญชีความเคลื่อนไหวสต็อก (Append-Only Ledger)
+| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+| :--- | :--- | :--- | :--- |
+| `id` | `INTEGER` | PK AUTOINCREMENT | รหัสรายการ |
+| `warehouse_id` | `INTEGER` | NOT NULL FK → `warehouses(id)` | โกดัง |
+| `warehouse_name_snapshot` | `TEXT` | NOT NULL | ชื่อโกดัง ณ เวลาบันทึก |
+| `product_id` | `INTEGER` | FK → `products(id)` | สินค้า |
+| `product_name_snapshot` | `TEXT` | NOT NULL | ชื่อสินค้า ณ เวลาบันทึก (ใช้เป็นคีย์จัดกลุ่มยอดคงเหลือ) |
+| `product_category_snapshot` | `TEXT` | DEFAULT `'paddy'` | หมวดหมู่สินค้า |
+| `movement_type` | `TEXT` | CHECK (`in`, `out`, `adjust`, `transfer_in`, `transfer_out`, `void_reversal`) | ประเภทความเคลื่อนไหว |
+| `quantity_kg` | `REAL` | NOT NULL | จำนวน กก. (ค่าบวก = เพิ่ม, ค่าลบ = ลด) |
+| `reference_no` | `TEXT` | DEFAULT `''` | เลขที่บิล (`BUY-...`/`SELL-...`) หรือ `ADJ-...`/`TRF-...` |
+| `note`, `created_by`, `created_at` | `TEXT` | NOT NULL | หมายเหตุ ผู้ทำรายการ และเวลา |
+
+### 3.7 `doc_sequences` & `queue_sequences` — ตัวรันเลขที่เอกสารและบัตรคิว
+- `doc_sequences(transaction_type, year_month, last_seq)`: Primary Key `(transaction_type, year_month)` รันเลขแบบ Atomic เช่น `BUY-256912-0001` (ปี พ.ศ. = ค.ศ. + 543)
+- `queue_sequences(queue_date, last_seq)`: Primary Key `queue_date` (`YYYY-MM-DD`) รันเลขคิวรายวัน `Q001`, `Q002`, ...
+
+### 3.8 `app_settings`, `audit_logs`, `error_logs`
+- `app_settings(key PK, value)`: เก็บค่าคอนฟิกทั้งหมดของโรงสีและการพิมพ์แบบ Key-Value
+- `audit_logs(id, user_id, username, action, entity_type, entity_id, before_json, after_json, created_at)`: บันทึกประวัติการแก้ไขและเข้า/ออกระบบ
+- `error_logs(id, operation, username, error_message, context, created_at)`: บันทึกข้อผิดพลาดจาก Transaction ที่ Rollback
+
+---
+
+## 4. Indexes ที่สร้างไว้
+
+- `idx_tickets_status` บน `weigh_tickets(status)`
+- `idx_tickets_type_date` บน `weigh_tickets(transaction_type, created_at)`
+- `idx_tickets_plate` บน `weigh_tickets(license_plate)`
+- `idx_tickets_queue_code` บน `weigh_tickets(queue_code)`
+- `idx_stock_wh_prod` บน `stock_movements(warehouse_id, product_name_snapshot)`
+- `idx_audit_created` บน `audit_logs(created_at DESC)`
+- `idx_error_logs_created` บน `error_logs(created_at DESC)`
+
+---
+
+## 5. แนวทางการทำ Migration
+
+`migrations.rs::run_migrations` ทำงานแบบ **Idempotent และ Non-destructive**:
+1. สร้างตารางและ Index ด้วย `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`
+2. ตรวจสอบคอลัมน์เดิมผ่าน `PRAGMA table_info(...)` แล้วรัน `ALTER TABLE ... ADD COLUMN` เฉพาะคอลัมน์ที่ยังไม่มี เพื่อให้สามารถเปิดหรือกู้คืนไฟล์สำรอง `.db` จากเวอร์ชันเก่ากว่าได้โดยไม่เสียข้อมูล
