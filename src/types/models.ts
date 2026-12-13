@@ -13,6 +13,23 @@ export interface SetupStatus {
   is_initialized: boolean;
 }
 
+export interface OnlineInitialSetupRequest {
+  server_url: string;
+  station_code: string;
+  device_name: string;
+  username: string;
+  password: string;
+  mill_id?: string | null;
+}
+
+export interface OnlineInitialSetupResult {
+  user: SessionUser;
+  mill_name: string;
+  station_code: string;
+  pulled_events: number;
+  sync_warning: string | null;
+}
+
 export interface PermissionDef {
   key: string;
   group: string;

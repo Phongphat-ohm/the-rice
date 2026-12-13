@@ -38,12 +38,16 @@ pnpm test:server
 # 6. รันชุดทดสอบทั้งหมดทั้งโปรเจกต์ในคำสั่งเดียว
 pnpm test:all
 
-# 7. สร้างไฟล์ติดตั้ง Windows NSIS (.exe — ติดตั้ง / อัปเดต / Repair)
+# 7. เปิดเมนู Interactive CLI สำหรับ Host Server & Web บน Docker
+pnpm host
+
+# 8. สร้างไฟล์ติดตั้ง Windows NSIS (.exe — ติดตั้ง / อัปเดต / Repair)
 pnpm build:installer
 
-# 8. สร้างไฟล์ติดตั้งทุก Target (.exe / .msi)
+# 9. สร้างไฟล์ติดตั้งทุก Target (.exe / .msi)
 pnpm tauri build
 ```
+*(ดูขั้นตอนการ Host บน Docker และ PaaS แบบละเอียดได้ที่ [คู่มือการ Host Server & Web](./hosting-guide.md))*
 
 ผลลัพธ์จากการ `pnpm build:installer` จะถูกสร้างใน `target/release/bundle/nsis/The Rice_2.0.0_x64-setup.exe` โดยมีคุณสมบัติ:
 - **ติดตั้งครั้งแรก**: ติดตั้งแบบ Per-User (`%LOCALAPPDATA%\Programs\The Rice`, ไม่ต้องขอสิทธิ์ Admin), ตรวจสอบ WebView2 Runtime (`downloadBootstrapper`), สร้างทางลัด Desktop/Start Menu และเปิดโปรแกรมทันทีหลังติดตั้งเสร็จ
@@ -55,9 +59,12 @@ pnpm tauri build
 
 ---
 
-## 3. ตำแหน่งจัดเก็บไฟล์ข้อมูล (Windows AppData)
+## 3. ตำแหน่งจัดเก็บไฟล์ข้อมูล (Windows AppData — แยก Dev และ Production)
 
-แอปใช้ Tauri `app_local_data_dir()` ซึ่งบน Windows คือ `%LOCALAPPDATA%\com.therice.app\` (ตัว Identifier กำหนดใน `src-tauri/tauri.conf.json`):
+แอปใช้ `resolve_data_dir(app_local_data_dir(), cfg!(debug_assertions))` ใน `src-tauri/src/db/mod.rs` เพื่อแยกฐานข้อมูลระหว่างโหมดพัฒนาและตัวติดตั้งจริงออกจากกันอย่างเด็ดขาด:
+
+- **ตัวติดตั้งจริง (Release / NSIS Installer):** `%LOCALAPPDATA%\com.therice.app\` (เริ่มด้วยฐานข้อมูลสะอาด 0 ผู้ใช้ -> เข้าหน้า Setup Wizard ทันที)
+- **โหมดพัฒนา/ทดสอบ (`pnpm tauri dev` / Debug):** `%LOCALAPPDATA%\com.therice.app.dev\` (ไม่ปนกับฐานข้อมูลจริงของเครื่อง)
 
 ```text
 %LOCALAPPDATA%\com.therice.app\

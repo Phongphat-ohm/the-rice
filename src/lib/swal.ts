@@ -20,8 +20,8 @@ const toast = Swal.mixin({
   timer: 3200,
   timerProgressBar: true,
   customClass: {
-    popup: "therice-swal-popup !py-3 !px-4",
-    title: "!text-sm !font-semibold !text-stone-900",
+    popup: "therice-swal-popup therice-swal-toast",
+    title: "therice-swal-toast-title",
   },
 });
 

@@ -21,8 +21,69 @@ pub struct CloudTokenResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CloudUserRef {
+    #[serde(default)]
+    pub id: String,
     pub mill_id: String,
     pub username: String,
+    #[serde(default)]
+    pub full_name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub role_code: String,
+    #[serde(default)]
+    pub is_super_admin: bool,
+    #[serde(default)]
+    pub must_change_password: bool,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CloudSettingsPayload {
+    pub mill_name: String,
+    #[serde(default)]
+    pub mill_address: String,
+    #[serde(default)]
+    pub mill_phone: String,
+    #[serde(default)]
+    pub mill_tax_id: String,
+    #[serde(default = "default_buy_prefix")]
+    pub buy_prefix: String,
+    #[serde(default = "default_sell_prefix")]
+    pub sell_prefix: String,
+    #[serde(default = "default_rounding_mode")]
+    pub rounding_mode: String,
+    #[serde(default = "default_paper_size")]
+    pub default_paper_size: String,
+    #[serde(default = "default_queue_slip_width")]
+    pub queue_slip_width: String,
+    #[serde(default)]
+    pub auto_open_queue_slip: bool,
+    #[serde(default)]
+    pub sig_weigher_name: String,
+    #[serde(default)]
+    pub sig_payer_name: String,
+    #[serde(default)]
+    pub sig_receiver_name: String,
+    #[serde(default)]
+    pub allow_manual_signer_edit: bool,
+}
+
+fn default_buy_prefix() -> String {
+    "BUY".into()
+}
+fn default_sell_prefix() -> String {
+    "SELL".into()
+}
+fn default_rounding_mode() -> String {
+    "two_decimals".into()
+}
+fn default_paper_size() -> String {
+    "a5_landscape".into()
+}
+fn default_queue_slip_width() -> String {
+    "80mm".into()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -238,6 +299,27 @@ impl CloudClient {
             return Err(AppError::Validation(Self::parse_error_message(resp).await));
         }
         Ok(())
+    }
+
+    pub async fn get_settings(
+        &self,
+        base_url: &str,
+        access_token: &str,
+    ) -> AppResult<CloudSettingsPayload> {
+        let resp = self
+            .http
+            .get(format!("{base_url}/api/v1/settings"))
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| AppError::Validation(format!("ดึงข้อมูลการตั้งค่าจากเซิร์ฟเวอร์ไม่สำเร็จ: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(AppError::Validation(Self::parse_error_message(resp).await));
+        }
+        resp.json::<CloudSettingsPayload>()
+            .await
+            .map_err(|e| AppError::Internal(format!("อ่านข้อมูลการตั้งค่าจากเซิร์ฟเวอร์ไม่ได้: {e}")))
     }
 
     pub async fn push_events(

@@ -1,0 +1,363 @@
+import fs from "node:fs";
+import path from "node:path";
+import * as p from "@clack/prompts";
+import {
+  BACKUPS_DIR,
+  getLocalHealthUrl,
+  getPublicAccessUrl,
+  loadDockerEnv,
+} from "./env.mjs";
+import {
+  backupDatabase,
+  restoreDatabase,
+  runCompose,
+  waitForHealth,
+} from "./docker.mjs";
+
+function abortIfCancelled(value) {
+  if (p.isCancel(value)) {
+    p.cancel("ยกเลิกคำสั่งแล้ว");
+    return true;
+  }
+  return false;
+}
+
+function getApiBaseForHost(env) {
+  const healthUrl = getLocalHealthUrl(env);
+  return healthUrl.replace(/\/health$/, "");
+}
+
+/**
+ * Interactive first-mill bootstrap calling POST /api/v1/setup/bootstrap.
+ */
+export async function runBootstrapMill(env) {
+  const baseUrl = getApiBaseForHost(env);
+
+  // Check whether a mill already exists
+  try {
+    const cfgRes = await fetch(`${baseUrl}/api/v1/web/config`);
+    if (cfgRes.ok) {
+      const cfg = await cfgRes.json();
+      if (cfg?.is_initialized) {
+        p.log.info(`ระบบมีข้อมูลโรงสีแล้ว (${cfg.mill_name || "Initialized"}) ไม่จำเป็นต้อง Bootstrap ซ้ำ`);
+        return;
+      }
+    }
+  } catch {
+    // proceed and let bootstrap call report connection issue if any
+  }
+
+  p.log.step("สร้างข้อมูลโรงสีแรกและบัญชี Super Admin");
+
+  const millName = await p.text({
+    message: "ชื่อโรงสีข้าว",
+    placeholder: "เช่น โรงสีข้าวทรัพย์เจริญ จำกัด",
+    validate: (v) => (!v || !v.trim() ? "กรุณากรอกชื่อโรงสี" : undefined),
+  });
+  if (abortIfCancelled(millName)) return;
+
+  const millAddress = await p.text({
+    message: "ที่อยู่โรงสี (ไม่บังคับ)",
+    placeholder: "เว้นว่างได้",
+  });
+  if (abortIfCancelled(millAddress)) return;
+
+  const millPhone = await p.text({
+    message: "เบอร์โทรศัพท์โรงสี (ไม่บังคับ)",
+    placeholder: "เว้นว่างได้",
+  });
+  if (abortIfCancelled(millPhone)) return;
+
+  const adminUsername = await p.text({
+    message: "ชื่อผู้ใช้ผู้ดูแลระบบ (Super Admin Username)",
+    placeholder: "เช่น admin",
+    validate: (v) =>
+      !v || v.trim().length < 3 ? "ต้องมีอย่างน้อย 3 ตัวอักษร" : undefined,
+  });
+  if (abortIfCancelled(adminUsername)) return;
+
+  const adminFullName = await p.text({
+    message: "ชื่อ-นามสกุลผู้ดูแลระบบ",
+    placeholder: "กรอกชื่อ-นามสกุล",
+    validate: (v) => (!v || !v.trim() ? "กรุณากรอกชื่อ-นามสกุล" : undefined),
+  });
+  if (abortIfCancelled(adminFullName)) return;
+
+  const adminPassword = await p.password({
+    message: "รหัสผ่านผู้ดูแลระบบ (อย่างน้อย 4 ตัวอักษร)",
+    validate: (v) => (!v || v.length < 4 ? "รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร" : undefined),
+  });
+  if (abortIfCancelled(adminPassword)) return;
+
+  const confirmPw = await p.password({
+    message: "ยืนยันรหัสผ่านอีกครั้ง",
+    validate: (v) => (v !== adminPassword ? "รหัสผ่านไม่ตรงกัน" : undefined),
+  });
+  if (abortIfCancelled(confirmPw)) return;
+
+  const spin = p.spinner();
+  spin.start("กำลังสร้างโรงสีแรกและบัญชี Super Admin บนเซิร์ฟเวอร์...");
+
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (env.BOOTSTRAP_TOKEN) {
+      headers["X-Bootstrap-Token"] = env.BOOTSTRAP_TOKEN;
+    }
+
+    const res = await fetch(`${baseUrl}/api/v1/setup/bootstrap`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        mill_name: millName.trim(),
+        mill_address: (millAddress || "").trim(),
+        mill_phone: (millPhone || "").trim(),
+        mill_tax_id: "",
+        admin_username: adminUsername.trim().toLowerCase(),
+        admin_full_name: adminFullName.trim(),
+        admin_password: adminPassword,
+      }),
+    });
+
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = body?.error?.message || `HTTP ${res.status}`;
+      spin.stop(`สร้างโรงสีไม่สำเร็จ: ${msg}`);
+      return;
+    }
+
+    spin.stop(`สร้างโรงสี "${millName.trim()}" และบัญชี "${adminUsername.trim().toLowerCase()}" เรียบร้อยแล้ว`);
+  } catch (err) {
+    spin.stop(`เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export async function showStatusAndHealth() {
+  const env = loadDockerEnv();
+  if (!env) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker) กรุณาเลือกเมนู 'ตั้งค่าและเปิดใช้งานระบบ' ก่อน");
+    return;
+  }
+
+  p.log.step("สถานะ Docker Containers");
+  await runCompose(env, ["ps"], { inheritStdio: true });
+
+  const healthUrl = getLocalHealthUrl(env);
+  const publicUrl = getPublicAccessUrl(env);
+  const spin = p.spinner();
+  spin.start(`กำลังตรวจสอบสุขภาพเซิร์ฟเวอร์ (${healthUrl})...`);
+
+  const health = await waitForHealth(healthUrl, 6000, 1000);
+  if (health.ok) {
+    spin.stop(`API Health OK (${health.status})`);
+  } else {
+    spin.stop(`API Health ไม่ตอบสนอง: ${health.message}`);
+  }
+
+  try {
+    const base = getApiBaseForHost(env);
+    const webRes = await fetch(`${base}/api/v1/web/config`);
+    if (webRes.ok) {
+      const cfg = await webRes.json();
+      p.note(
+        [
+          `Web & API URL : ${publicUrl}`,
+          `ชื่อโรงสี       : ${cfg.mill_name || "(ยังไม่ได้สร้างโรงสีแรก)"}`,
+          `สถานะตั้งค่า   : ${cfg.is_initialized ? "พร้อมใช้งานแล้ว" : "ยังไม่ Bootstrap โรงสีแรก"}`,
+          `สิทธิ์หน้าเว็บ  : ${cfg.read_only_mode ? "ดูข้อมูลเท่านั้น (Read-Only)" : "แก้ไขข้อมูลได้ (Read/Write)"}`,
+          `เวอร์ชัน       : ${cfg.version || "-"}`,
+        ].join("\n"),
+        "ข้อมูลเซิร์ฟเวอร์ปัจจุบัน"
+      );
+    }
+  } catch {
+    // ignore if server is down
+  }
+}
+
+export async function viewLogsMenu() {
+  const env = loadDockerEnv();
+  if (!env) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker)");
+    return;
+  }
+
+  const options = [
+    { value: "all", label: "ทุกบริการ (All Services)" },
+    { value: "api", label: "API Server (the-rice-server)" },
+    { value: "web", label: "Web UI & Nginx (web)" },
+  ];
+  if (env.DB_MODE === "local") {
+    options.push({ value: "postgres", label: "PostgreSQL Database (postgres)" });
+  }
+  if (env.PROXY_MODE === "https") {
+    options.push({ value: "caddy", label: "Caddy Auto-HTTPS (caddy)" });
+  }
+
+  const target = await p.select({
+    message: "เลือกบริการที่ต้องการดู Log (กด Ctrl+C เพื่อหยุดดู)",
+    options,
+  });
+  if (abortIfCancelled(target)) return;
+
+  const args = ["logs", "-f", "--tail=100"];
+  if (target !== "all") args.push(target);
+  await runCompose(env, args, { inheritStdio: true });
+}
+
+export async function manageServicesMenu() {
+  const env = loadDockerEnv();
+  if (!env) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker)");
+    return;
+  }
+
+  const action = await p.select({
+    message: "เลือกคำสั่งจัดการบริการ Docker",
+    options: [
+      { value: "up", label: "เริ่มทำงาน (Start / Up -d)" },
+      { value: "restart", label: "รีสตาร์ททุกบริการ (Restart)" },
+      { value: "stop", label: "หยุดชั่วคราว (Stop — ข้อมูลยังอยู่)" },
+      { value: "down", label: "ปิดและลบ Container (Down — Volume DB ยังอยู่)" },
+      { value: "back", label: "กลับเมนูหลัก" },
+    ],
+  });
+  if (abortIfCancelled(action) || action === "back") return;
+
+  if (action === "stop" || action === "down") {
+    const ok = await p.confirm({
+      message:
+        action === "down"
+          ? "ยืนยันปิดและลบ Container ทั้งหมด? (ข้อมูลใน Volume ฐานข้อมูลจะไม่ถูกลบ)"
+          : "ยืนยันหยุดบริการทั้งหมดชั่วคราว?",
+      initialValue: false,
+    });
+    if (abortIfCancelled(ok) || !ok) return;
+  }
+
+  const map = {
+    up: ["up", "-d"],
+    restart: ["restart"],
+    stop: ["stop"],
+    down: ["down"],
+  };
+  const res = await runCompose(env, map[action], { inheritStdio: true });
+  if (res.ok) {
+    p.log.success("ดำเนินการเรียบร้อยแล้ว");
+  } else {
+    p.log.error(`คำสั่งล้มเหลว (exit code ${res.code})`);
+  }
+}
+
+export async function backupRestoreMenu() {
+  const env = loadDockerEnv();
+  if (!env) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker)");
+    return;
+  }
+
+  const action = await p.select({
+    message: "เลือกการทำงานสำรอง/กู้คืนฐานข้อมูล PostgreSQL",
+    options: [
+      { value: "backup", label: "สำรองฐานข้อมูล (Backup เป็นไฟล์ .sql)" },
+      { value: "restore", label: "กู้คืนฐานข้อมูลจากไฟล์สำรอง (Restore)" },
+      { value: "back", label: "กลับเมนูหลัก" },
+    ],
+  });
+  if (abortIfCancelled(action) || action === "back") return;
+
+  if (action === "backup") {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
+      now.getHours()
+    )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const outPath = path.join(BACKUPS_DIR, `therice_pg_${stamp}.sql`);
+
+    const spin = p.spinner();
+    spin.start("กำลังสำรองฐานข้อมูลด้วย pg_dump...");
+    const res = await backupDatabase(env, outPath);
+    if (res.ok) {
+      const kb = (res.sizeBytes / 1024).toFixed(1);
+      spin.stop(`สำรองฐานข้อมูลเรียบร้อย (${kb} KB)`);
+      p.log.info(`ตำแหน่งไฟล์: ${outPath}`);
+    } else {
+      spin.stop(`สำรองฐานข้อมูลไม่สำเร็จ: ${res.message}`);
+    }
+    return;
+  }
+
+  // Restore
+  if (!fs.existsSync(BACKUPS_DIR)) {
+    p.log.warn("ยังไม่มีโฟลเดอร์ไฟล์สำรอง (deploy/backups/)");
+    return;
+  }
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()
+    .reverse();
+
+  if (files.length === 0) {
+    p.log.warn("ไม่พบไฟล์สำรอง .sql ใน deploy/backups/");
+    return;
+  }
+
+  const selected = await p.select({
+    message: "เลือกไฟล์สำรองที่ต้องการกู้คืน",
+    options: files.map((f) => {
+      const stat = fs.statSync(path.join(BACKUPS_DIR, f));
+      return {
+        value: f,
+        label: f,
+        hint: `${(stat.size / 1024).toFixed(1)} KB`,
+      };
+    }),
+  });
+  if (abortIfCancelled(selected)) return;
+
+  const ok = await p.confirm({
+    message: `คำเตือน: การกู้คืนจาก ${selected} จะเขียนทับข้อมูลปัจจุบันในฐานข้อมูล ยืนยันหรือไม่?`,
+    initialValue: false,
+  });
+  if (abortIfCancelled(ok) || !ok) return;
+
+  const spin = p.spinner();
+  spin.start("กำลังกู้คืนฐานข้อมูล...");
+  const res = await restoreDatabase(env, path.join(BACKUPS_DIR, selected));
+  if (res.ok) {
+    spin.stop("กู้คืนฐานข้อมูลเรียบร้อยแล้ว");
+  } else {
+    spin.stop(`กู้คืนไม่สำเร็จ: ${res.message}`);
+  }
+}
+
+export async function updateAndRebuild() {
+  const env = loadDockerEnv();
+  if (!env) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker)");
+    return;
+  }
+
+  const ok = await p.confirm({
+    message: "ต้องการ Build Docker Image ใหม่ (API + Web UI) และรีสตาร์ทบริการตอนนี้หรือไม่?",
+    initialValue: true,
+  });
+  if (abortIfCancelled(ok) || !ok) return;
+
+  p.log.step("กำลัง Build และเริ่มบริการใหม่...");
+  const res = await runCompose(env, ["up", "-d", "--build"], { inheritStdio: true });
+  if (!res.ok) {
+    p.log.error(`Build/Deploy ไม่สำเร็จ (exit code ${res.code})`);
+    return;
+  }
+
+  const healthUrl = getLocalHealthUrl(env);
+  const spin = p.spinner();
+  spin.start(`รอตรวจสอบสุขภาพเซิร์ฟเวอร์ (${healthUrl})...`);
+  const health = await waitForHealth(healthUrl, 60000, 2000);
+  if (health.ok) {
+    spin.stop("อัปเดตและเปิดใช้งานเรียบร้อยแล้ว!");
+  } else {
+    spin.stop(`Container เริ่มทำงานแล้ว แต่ยังไม่ตอบ /health: ${health.message}`);
+  }
+}

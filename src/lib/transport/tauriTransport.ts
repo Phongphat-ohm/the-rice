@@ -15,6 +15,8 @@ import type {
   MillingBatch,
   MigrationUploadRequest,
   MigrationUploadResult,
+  OnlineInitialSetupRequest,
+  OnlineInitialSetupResult,
   ParityComparisonResult,
   PermissionDef,
   PreflightReport,
@@ -43,6 +45,8 @@ export function createTauriTransport(): ApiTransport {
   return {
     getSetupStatus: () => invoke<SetupStatus>("get_setup_status"),
     completeInitialSetup: (req) => invoke<SessionUser>("complete_initial_setup", { req }),
+    completeOnlineInitialSetup: (req: OnlineInitialSetupRequest) =>
+      invoke<OnlineInitialSetupResult>("complete_online_initial_setup", { req }),
 
     login: (username, password) =>
       invoke<SessionUser>("login", { req: { username, password } }),

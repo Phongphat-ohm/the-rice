@@ -4,10 +4,9 @@ node_modules/
 dist/
 dist-web/
 
-# Desktop Tauri app (not needed for cloud server image)
+# Desktop Tauri app (not needed for server or web images)
 src-tauri/
-src/
-public/
+deploy/backups/
 
 # Local secrets, databases, docs, and git metadata
 .git/

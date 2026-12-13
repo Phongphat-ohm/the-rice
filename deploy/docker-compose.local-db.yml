@@ -1,0 +1,6 @@
+# Overlay for Docker-managed PostgreSQL (waits for postgres healthcheck before starting api)
+services:
+  api:
+    depends_on:
+      postgres:
+        condition: service_healthy

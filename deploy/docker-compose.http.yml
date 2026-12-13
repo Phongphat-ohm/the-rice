@@ -1,0 +1,5 @@
+# Overlay for HTTP mode (localhost / LAN / external reverse proxy)
+services:
+  web:
+    ports:
+      - "${HOST_PORT:-8080}:80"

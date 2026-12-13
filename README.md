@@ -7,9 +7,9 @@
 ## ความสามารถหลักของระบบ
 
 ### 1. ตั้งค่าเริ่มต้นครั้งแรก (First-Run Setup Wizard)
-- เมื่อเปิดใช้งานครั้งแรก ระบบจะพาเข้าสู่หน้าตั้งค่าเริ่มต้นเพื่อกำหนดข้อมูลโรงสี (ชื่อ ที่อยู่ เบอร์โทร เลขประจำตัวผู้เสียภาษี)
-- สร้างบัญชีผู้ดูแลระบบ (`admin`) ใหม่ด้วยตนเองโดยไม่มีการฝังรหัสผ่านเริ่มต้นไว้ในระบบ
-- ตั้งค่ารูปแบบเลขที่เอกสาร โหมดปัดเศษ ขนาดกระดาษพิมพ์ สร้างโกดังหลักแห่งแรก และเลือกนำเข้าชุดสินค้าตัวอย่างได้ทันที
+- เมื่อเปิดใช้งานครั้งแรก ระบบจะให้เลือกโหมดการทำงานก่อนระหว่าง **โหมดออฟไลน์ (Offline)** หรือ **โหมดออนไลน์ (Online Sync)**
+- **โหมดออฟไลน์**: กรอกข้อมูลโรงสี สร้างบัญชีผู้ดูแลระบบ (`super_admin`) ใหม่ด้วยตนเองโดยไม่มีการฝังรหัสผ่านเริ่มต้น ตั้งค่าเลขที่เอกสาร/การพิมพ์/โกดังแรก และเลือกสร้างชุดสินค้าตัวอย่างได้
+- **โหมดออนไลน์**: กรอก `Server URL`, รหัสสถานี (`Station Code`) และบัญชีผู้ดูแลระบบบนเซิร์ฟเวอร์ ระบบจะดึงการตั้งค่าโรงสีและข้อมูลทั้งหมดจากเซิร์ฟเวอร์มาให้พร้อมใช้งานทันทีโดยไม่ต้องกรอกซ้ำ
 
 ### 2. งานชั่งน้ำหนักและซื้อขาย (รับซื้อเข้า BUY / ขายออก SELL)
 - **กระบวนการชั่ง 2 ขั้นตอน**:
@@ -99,7 +99,11 @@
 ```text
 the-rice/
 ├── Cargo.toml                  # Root Cargo Workspace (core, server, src-tauri)
-├── Dockerfile                  # Multi-stage Rust release build สำหรับ Managed PaaS
+├── Dockerfile                  # Multi-stage Rust release build สำหรับ Cloud API Server
+├── Dockerfile.web              # Multi-stage Web UI + Nginx Reverse Proxy
+├── docker-compose.yml          # Docker Compose Stack (API + Web + Optional Postgres/Caddy)
+├── deploy/                     # คอนฟิก Nginx, Caddy template และ Compose overlays
+├── scripts/                    # Interactive Docker Host CLI (`pnpm host`)
 ├── railway.toml                # คอนฟิก Deploy บน Railway (healthcheck /health)
 ├── .github/workflows/ci.yml    # GitHub Actions CI (Frontend, Rust/PG, Tauri, Docker)
 ├── public/                     # Static assets + _headers (CSP/Security) + _redirects
@@ -141,18 +145,24 @@ the-rice/
    pnpm tauri build
    ```
 
-4. **รัน Cloud API Server (โหมดพัฒนา / Production)**
+4. **Host Server & Web View บน Docker ผ่าน Interactive CLI (แนะนำสำหรับ Self-Host)**
+   ```powershell
+   pnpm host      # เมนูถาม-ตอบตั้งค่า DB (ทดสอบเชื่อมต่อ/สร้าง Postgres ใน Docker), Domain/HTTP/HTTPS, Bootstrap และ Backup/Restore
+   ```
+   ดูรายละเอียดครบทุกวิธีที่ [docs/hosting-guide.md](./docs/hosting-guide.md)
+
+5. **รัน Cloud API Server (โหมดพัฒนา / Production)**
    ```powershell
    pnpm api:dev   # เปิด Embedded PostgreSQL อัตโนมัติเมื่อไม่ได้ตั้ง DATABASE_URL
    pnpm api       # เชื่อมต่อ PostgreSQL ตามค่าใน .env
    ```
 
-5. **Build Web View (`dist-web/`) สำหรับ Static Hosting**
+6. **Build Web View (`dist-web/`) สำหรับ Static Hosting**
    ```powershell
    pnpm build:web
    ```
 
-6. **รันชุดทดสอบทั้งหมด (Workspace + PostgreSQL Integration + Multi-Device Sync Simulation)**
+7. **รันชุดทดสอบทั้งหมด (Workspace + PostgreSQL Integration + Multi-Device Sync Simulation)**
    ```powershell
    pnpm test          # Unit tests ทั้ง Workspace
    pnpm test:server   # PostgreSQL migrations, API integration และ Multi-Device Sync Simulation

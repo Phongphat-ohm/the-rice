@@ -45,8 +45,8 @@ const SYSTEM_CAPABILITIES = [
   },
   {
     icon: Database,
-    title: "ทำงานแบบ Offline",
-    desc: "จัดเก็บข้อมูลในเครื่องด้วย SQLite รวดเร็วและสำรองได้",
+    title: "รองรับทั้ง Offline และ Online",
+    desc: "จัดเก็บข้อมูลได้อย่างปลอดภัยและซิงค์ข้ามเครื่องผ่านเซิร์ฟเวอร์กลางได้",
   },
 ] as const;
 
@@ -61,7 +61,7 @@ const MOCKUP_NAV_ITEMS = [
 
 export function LoginPage({ onLoginSuccess }: Props) {
   const caps = useCapabilities();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -128,7 +128,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
               </h2>
               <p className="text-sm leading-relaxed text-stone-300">
                 ออกแบบมาเพื่องานหน้าลานชั่งและบัญชีโรงสีโดยเฉพาะ บันทึกคิวรถ
-                คำนวณราคา ออกใบเสร็จ และตรวจสอบสต็อกได้ทันทีโดยไม่ต้องพึ่งอินเทอร์เน็ต
+                คำนวณราคา ออกใบเสร็จ และตรวจสอบสต็อกได้ทันที
               </p>
             </div>
 
@@ -405,16 +405,12 @@ export function LoginPage({ onLoginSuccess }: Props) {
               </form>
             </div>
 
-            <div className="mt-5 flex items-center justify-center gap-2 text-xs text-stone-500">
+            <div className="mt-5 flex items-center justify-center gap-2 text-xs text-stone-600">
               <ShieldCheck
                 aria-hidden="true"
                 className="h-3.5 w-3.5 shrink-0 text-amber-700"
               />
-              <span>
-                {caps.isWeb
-                  ? "เชื่อมต่อข้อมูลโรงสีผ่าน Cloud API อย่างปลอดภัย"
-                  : "ข้อมูลจัดเก็บในเครื่องแบบ Offline"}
-              </span>
+              <span>พัฒนาโดย the dev studio</span>
             </div>
           </div>
         </section>

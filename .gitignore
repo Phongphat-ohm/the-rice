@@ -38,3 +38,7 @@ Thumbs.db
 
 # Local tool caches
 .impeccable/
+
+# Docker hosting runtime artifacts
+deploy/backups/
+deploy/caddy/Caddyfile

@@ -14,7 +14,7 @@ use crate::commands::{
     auth_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd, sync_cmd, system_cmd,
     ticket_cmd, warehouse_cmd,
 };
-use crate::db::{ensure_daily_backup, open_connection, AppPaths};
+use crate::db::{ensure_daily_backup, open_connection, resolve_data_dir, AppPaths};
 use crate::state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -26,7 +26,8 @@ pub fn run() {
                 .path()
                 .app_local_data_dir()
                 .expect("Failed to resolve OS app_local_data_dir");
-            let paths = AppPaths::initialize(base_dir)
+            let data_dir = resolve_data_dir(base_dir, cfg!(debug_assertions));
+            let paths = AppPaths::initialize(data_dir)
                 .expect("Failed to initialize application data directories");
             let conn = open_connection(&paths.db_path)
                 .expect("Failed to open SQLite database");
@@ -53,6 +54,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             setup_cmd::get_setup_status,
             setup_cmd::complete_initial_setup,
+            setup_cmd::complete_online_initial_setup,
             auth_cmd::login,
             auth_cmd::logout,
             auth_cmd::get_current_user,

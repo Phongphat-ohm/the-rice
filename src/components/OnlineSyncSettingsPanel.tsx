@@ -17,10 +17,10 @@ export function OnlineSyncSettingsPanel({ syncStatus, onSyncStatusChange }: Prop
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const [serverUrl, setServerUrl] = useState("http://127.0.0.1:8080");
-  const [stationCode, setStationCode] = useState("S1");
-  const [deviceName, setDeviceName] = useState("เครื่องชั่ง 1");
-  const [cloudUsername, setCloudUsername] = useState("admin");
+  const [serverUrl, setServerUrl] = useState("");
+  const [stationCode, setStationCode] = useState("");
+  const [deviceName, setDeviceName] = useState("");
+  const [cloudUsername, setCloudUsername] = useState("");
   const [cloudPassword, setCloudPassword] = useState("");
 
   const loadConfig = async () => {

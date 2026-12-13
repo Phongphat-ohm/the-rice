@@ -46,10 +46,10 @@ export function MigrationWizardPanel({ onMigrationCompleted }: Props) {
   const [progress, setProgress] = useState<MigrationProgressPayload | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const [serverUrl, setServerUrl] = useState("http://127.0.0.1:8080");
-  const [stationCode, setStationCode] = useState("S1");
-  const [deviceName, setDeviceName] = useState("เครื่องชั่งหลัก 1");
-  const [username, setUsername] = useState("admin");
+  const [serverUrl, setServerUrl] = useState("");
+  const [stationCode, setStationCode] = useState("");
+  const [deviceName, setDeviceName] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [bootstrapIfEmpty, setBootstrapIfEmpty] = useState(true);
 

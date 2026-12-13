@@ -11,6 +11,23 @@ use std::time::Duration;
 use crate::error::{AppError, AppResult};
 use crate::security::auth::SessionUser;
 
+/// Resolve the application data root directory, isolating debug/dev runs from
+/// production installs so dev/test data never leaks into a release build.
+///
+/// - Release builds (`is_debug == false`): use `base_dir` unchanged (e.g. `%LOCALAPPDATA%\com.therice.app`).
+/// - Debug/dev builds (`is_debug == true`): use a sibling `<dir_name>.dev` directory
+///   (e.g. `%LOCALAPPDATA%\com.therice.app.dev`), falling back to `base_dir.join("dev")`
+///   if `base_dir` has no file name.
+pub fn resolve_data_dir(base_dir: PathBuf, is_debug: bool) -> PathBuf {
+    if !is_debug {
+        return base_dir;
+    }
+    match base_dir.file_name().and_then(|n| n.to_str()) {
+        Some(name) => base_dir.with_file_name(format!("{name}.dev")),
+        None => base_dir.join("dev"),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     pub data_dir: PathBuf,
@@ -513,5 +530,36 @@ mod tests {
         assert_eq!(normalize_queue_search("S1-"), "S1-");
         assert_eq!(normalize_queue_search("BUY-256912-0001"), "BUY-256912-0001");
         assert_eq!(normalize_queue_search(" ABC "), "ABC");
+    }
+
+    #[test]
+    fn test_resolve_data_dir_isolates_dev_from_release() {
+        let prod_base = PathBuf::from("/app-local/com.therice.app");
+        assert_eq!(
+            resolve_data_dir(prod_base.clone(), false),
+            PathBuf::from("/app-local/com.therice.app")
+        );
+        assert_eq!(
+            resolve_data_dir(prod_base, true),
+            PathBuf::from("/app-local/com.therice.app.dev")
+        );
+    }
+
+    #[test]
+    fn test_fresh_db_starts_uninitialized() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_fresh_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        let user_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_count, 0, "fresh DB must have 0 users so initial setup wizard runs");
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
     }
 }

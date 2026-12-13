@@ -16,6 +16,7 @@
     "api": "cargo run -p the-rice-server --bin the-rice-server",
     "api:dev": "cargo run -p the-rice-server --example dev_server",
     "server:dev": "cargo run -p the-rice-server --example dev_server",
+    "host": "node scripts/host-cli.mjs",
     "test": "cargo test --workspace",
     "test:server": "cargo test -p the-rice-server -- --include-ignored",
     "test:all": "cargo test --workspace -- --include-ignored"
@@ -33,6 +34,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@clack/prompts": "^1.9.0",
     "@tailwindcss/vite": "^4.1.4",
     "@tauri-apps/cli": "^2.5.0",
     "@types/pdfmake": "^0.3.5",

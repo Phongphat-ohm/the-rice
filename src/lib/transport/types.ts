@@ -14,6 +14,8 @@ import type {
   MillingBatch,
   MigrationUploadRequest,
   MigrationUploadResult,
+  OnlineInitialSetupRequest,
+  OnlineInitialSetupResult,
   ParityComparisonResult,
   PermissionDef,
   PreflightReport,
@@ -92,6 +94,7 @@ export interface ApiTransport {
     warehouse_capacity_tons: number;
     include_starter_products: boolean;
   }): Promise<SessionUser>;
+  completeOnlineInitialSetup(req: OnlineInitialSetupRequest): Promise<OnlineInitialSetupResult>;
 
   login(username: string, password: string): Promise<SessionUser>;
   logout(): Promise<void>;

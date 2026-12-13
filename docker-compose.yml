@@ -1,0 +1,97 @@
+# =============================================================================
+# The Rice — Self-Hosted Docker Compose Stack (API + Web UI + Optional Postgres/Caddy)
+# Managed interactively via: pnpm host
+# =============================================================================
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: therice-api
+    restart: unless-stopped
+    env_file:
+      - path: .env.docker
+        required: false
+    environment:
+      PORT: "8080"
+      BIND_ADDR: "0.0.0.0:8080"
+      RUN_MIGRATIONS: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - therice
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: therice-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - therice
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/health > /dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: therice-postgres
+    profiles: ["local-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-therice}"
+      POSTGRES_USER: "${POSTGRES_USER:-therice}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-changeme}"
+    volumes:
+      - therice_pgdata:/var/lib/postgresql/data
+    networks:
+      - therice
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"${POSTGRES_USER:-therice}\" -d \"${POSTGRES_DB:-therice}\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: therice-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - therice_caddy_data:/data
+      - therice_caddy_config:/config
+    networks:
+      - therice
+
+networks:
+  therice:
+    driver: bridge
+
+volumes:
+  therice_pgdata:
+  therice_caddy_data:
+  therice_caddy_config:

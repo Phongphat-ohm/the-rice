@@ -522,6 +522,7 @@ export function createHttpTransport(): ApiTransport {
     },
 
     completeInitialSetup: () => desktopOnly("ตั้งค่าเริ่มต้นครั้งแรก"),
+    completeOnlineInitialSetup: () => desktopOnly("เชื่อมต่อและดึงข้อมูลจากเซิร์ฟเวอร์"),
 
     login: async (username, password) => {
       const data = await request<TokenResponse>("POST", "/api/v1/auth/login", {
