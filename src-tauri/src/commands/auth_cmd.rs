@@ -2,7 +2,7 @@ use chrono::Local;
 use rusqlite::{params, Connection};
 use tauri::State;
 
-use crate::db::{with_transaction, write_audit_log};
+use crate::db::{outbox, with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
 use crate::security::auth::{
     build_session_user, hash_password, require_auth_allow_password_change, verify_password,
@@ -290,7 +290,7 @@ pub fn create_user(state: State<AppState>, req: CreateUserRequest) -> AppResult<
     let hash = hash_password(&req.password)?;
     let now = Local::now().to_rfc3339();
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "CREATE_USER", &actor.username, |tx| {
+    let created = with_transaction(&mut conn, &state.paths.logs_dir, "CREATE_USER", &actor.username, |tx| {
         tx.execute(
             "INSERT INTO users (username, password_hash, full_name, role, role_id, is_active, must_change_password, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 1, 0, ?6)",
@@ -315,6 +315,7 @@ pub fn create_user(state: State<AppState>, req: CreateUserRequest) -> AppResult<
             }
         }
 
+        outbox::enqueue_user(tx, id, "insert")?;
         let created = load_user_info(tx, id)?;
         write_audit_log(
             tx,
@@ -327,7 +328,9 @@ pub fn create_user(state: State<AppState>, req: CreateUserRequest) -> AppResult<
         )?;
 
         Ok(created)
-    })
+    })?;
+    state.notify_sync();
+    Ok(created)
 }
 
 #[tauri::command]
@@ -390,7 +393,7 @@ pub fn update_user(state: State<AppState>, req: UpdateUserRequest) -> AppResult<
         "operator"
     };
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "UPDATE_USER", &actor.username, |tx| {
+    let after = with_transaction(&mut conn, &state.paths.logs_dir, "UPDATE_USER", &actor.username, |tx| {
         tx.execute(
             "UPDATE users SET full_name = ?1, role = ?2, role_id = ?3, is_active = ?4 WHERE id = ?5",
             params![
@@ -416,6 +419,7 @@ pub fn update_user(state: State<AppState>, req: UpdateUserRequest) -> AppResult<
             }
         }
 
+        outbox::enqueue_user(tx, req.id, "update")?;
         let after = load_user_info(tx, req.id)?;
         write_audit_log(
             tx,
@@ -427,7 +431,9 @@ pub fn update_user(state: State<AppState>, req: UpdateUserRequest) -> AppResult<
             serde_json::to_string(&after).ok(),
         )?;
         Ok(after)
-    })
+    })?;
+    state.notify_sync();
+    Ok(after)
 }
 
 #[tauri::command]
@@ -480,8 +486,11 @@ pub fn update_user_status(state: State<AppState>, user_id: i64, is_active: bool)
             None,
             Some(format!(r#"{{"is_active":{}}}"#, is_active)),
         )?;
+        outbox::enqueue_user(tx, user_id, "update")?;
         Ok(())
-    })
+    })?;
+    state.notify_sync();
+    Ok(())
 }
 
 #[tauri::command]
@@ -522,6 +531,9 @@ pub fn reset_user_password(state: State<AppState>, user_id: i64, new_password: S
             None,
             None,
         )?;
+        outbox::enqueue_user(tx, user_id, "update")?;
         Ok(())
-    })
+    })?;
+    state.notify_sync();
+    Ok(())
 }

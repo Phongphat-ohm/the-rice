@@ -16,7 +16,12 @@ import {
   User,
   Warehouse,
 } from "lucide-react";
-import { api } from "../lib/api";
+import {
+  api,
+  getWebApiBaseUrl,
+  setWebApiBaseUrl,
+  useCapabilities,
+} from "../lib/api";
 import { swal } from "../lib/swal";
 import type { SessionUser } from "../types/models";
 import { TitleBar } from "../components/TitleBar";
@@ -55,15 +60,20 @@ const MOCKUP_NAV_ITEMS = [
 ] as const;
 
 export function LoginPage({ onLoginSuccess }: Props) {
+  const caps = useCapabilities();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [apiUrl, setApiUrl] = useState(() => getWebApiBaseUrl());
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
+      if (caps.isWeb) {
+        setWebApiBaseUrl(apiUrl);
+      }
       const user = await api.login(username, password);
       void swal.toastSuccess(`ยินดีต้อนรับคุณ ${user.full_name}`);
       onLoginSuccess(user);
@@ -103,7 +113,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
                 aria-hidden="true"
                 className="h-1.5 w-1.5 rounded-full bg-emerald-400"
               />
-              Desktop Edition
+              {caps.isWeb ? "Web View" : "Desktop Edition"}
             </div>
           </div>
 
@@ -360,6 +370,30 @@ export function LoginPage({ onLoginSuccess }: Props) {
                   </div>
                 </div>
 
+                {caps.isWeb && (
+                  <details className="rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2.5 text-xs">
+                    <summary className="cursor-pointer font-semibold text-stone-700 select-none">
+                      ตั้งค่า URL เซิร์ฟเวอร์ (ไม่บังคับ)
+                    </summary>
+                    <div className="mt-2.5 space-y-1.5">
+                      <label
+                        htmlFor="login-api-url"
+                        className="block text-[11px] font-medium text-stone-600"
+                      >
+                        Cloud API Base URL (เว้นว่างเพื่อใช้โดเมนปัจจุบัน)
+                      </label>
+                      <input
+                        id="login-api-url"
+                        type="url"
+                        value={apiUrl}
+                        onChange={(e) => setApiUrl(e.target.value)}
+                        placeholder="https://api.example.com"
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                      />
+                    </div>
+                  </details>
+                )}
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -376,7 +410,11 @@ export function LoginPage({ onLoginSuccess }: Props) {
                 aria-hidden="true"
                 className="h-3.5 w-3.5 shrink-0 text-amber-700"
               />
-              <span>ข้อมูลจัดเก็บในเครื่องแบบ Offline</span>
+              <span>
+                {caps.isWeb
+                  ? "เชื่อมต่อข้อมูลโรงสีผ่าน Cloud API อย่างปลอดภัย"
+                  : "ข้อมูลจัดเก็บในเครื่องแบบ Offline"}
+              </span>
             </div>
           </div>
         </section>

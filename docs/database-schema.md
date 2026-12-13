@@ -1,6 +1,6 @@
-# โครงสร้างฐานข้อมูล (Database Schema)
+# โครงสร้างฐานข้อมูล (Database Schema — v2.0.0)
 
-ฐานข้อมูลของ **The Rice** ใช้ **SQLite** (แบบ embedded ผ่าน `rusqlite` `0.32` feature `bundled`, `backup`) จัดเก็บที่ `%LOCALAPPDATA%\com.therice.app\db\therice.db` โดยนิยาม Schema และ Migration อยู่ใน `src-tauri/src/db/migrations.rs`
+ฐานข้อมูลฝั่ง Desktop ของ **The Rice v2.0.0** ใช้ **SQLite** (แบบ embedded ผ่าน `rusqlite` `0.32` feature `bundled`, `backup`) จัดเก็บที่ `%LOCALAPPDATA%\com.therice.app\db\therice.db` โดยนิยาม Schema และ Migration อยู่ใน `src-tauri/src/db/migrations.rs` และฝั่ง Cloud ใช้ **PostgreSQL 16+** (`crates/the-rice-server/migrations/`)
 
 ---
 
@@ -35,19 +35,24 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 
 ---
 
-## 3. รายละเอียดตารางทั้งหมด (11 ตาราง)
+## 3. รายละเอียดตารางหลักฝั่ง Desktop (SQLite)
 
-### 3.1 `users` — บัญชีผู้ใช้งาน
-| คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
+### 3.1 `users`, `roles`, `role_permissions`, `user_permission_overrides` — บัญชีและสิทธิ์ (RBAC)
+| คอลัมน์หลักใน `users` | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
 | :--- | :--- | :--- | :--- |
 | `id` | `INTEGER` | PK AUTOINCREMENT | รหัสผู้ใช้ |
 | `username` | `TEXT` | NOT NULL UNIQUE | ชื่อผู้ใช้ (เก็บเป็นตัวพิมพ์เล็ก) |
 | `password_hash` | `TEXT` | NOT NULL | รหัสผ่านที่เข้ารหัสด้วย Argon2id |
 | `full_name` | `TEXT` | NOT NULL | ชื่อ-นามสกุลที่แสดงในระบบและเอกสาร |
-| `role` | `TEXT` | CHECK (`admin`, `operator`) | บทบาทสิทธิ์การใช้งาน |
+| `role` | `TEXT` | NOT NULL | รหัสบทบาท (`super_admin`, `operator` หรือ custom role code) |
 | `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน (`1` เปิด, `0` ระงับ) |
-| `must_change_password` | `INTEGER` | DEFAULT `0` | บังคับแจ้งเตือนเปลี่ยนรหัสผ่านหลังรีเซ็ต |
+| `must_change_password` | `INTEGER` | DEFAULT `0` | บังคับเปลี่ยนรหัสผ่านฝั่ง Backend ก่อนใช้งานคำสั่งอื่น |
 | `created_at` | `TEXT` | NOT NULL | เวลาสร้าง (RFC3339) |
+
+ตารางสิทธิ์เพิ่มเติม:
+- `roles(id, code UNIQUE, name, description, is_system, created_at)` — บทบาทระบบ (`super_admin`, `operator`) และ Custom Roles
+- `role_permissions(role_id, permission_key)` — สิทธิ์ที่ผูกกับแต่ละบทบาทตาม `the_rice_core::auth::PERMISSIONS`
+- `user_permission_overrides(user_id, permission_key, effect)` — กำหนด `grant` หรือ `deny` รายบุคคลทับสิทธิ์จากบทบาท
 
 ### 3.2 `companies` — บริษัทคู่ค้า / เกษตรกร
 | คอลัมน์ | ชนิดข้อมูล | ข้อกำหนด | คำอธิบาย |
@@ -101,7 +106,7 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 | `warehouse_id` | `INTEGER` | NOT NULL FK → `warehouses(id)` | โกดัง |
 | `warehouse_name_snapshot` | `TEXT` | NOT NULL | ชื่อโกดัง ณ เวลาบันทึก |
 | `product_id` | `INTEGER` | FK → `products(id)` | สินค้า |
-| `product_name_snapshot` | `TEXT` | NOT NULL | ชื่อสินค้า ณ เวลาบันทึก (ใช้เป็นคีย์จัดกลุ่มยอดคงเหลือ) |
+| `product_name_snapshot` | `TEXT` | NOT NULL | ชื่อสินค้า ณ เวลาบันทึก (การจัดกลุ่มยอดคงเหลือใช้ `COALESCE(product_id, product_name_snapshot)`) |
 | `product_category_snapshot` | `TEXT` | DEFAULT `'paddy'` | หมวดหมู่สินค้า |
 | `movement_type` | `TEXT` | CHECK (`in`, `out`, `adjust`, `transfer_in`, `transfer_out`, `void_reversal`) | ประเภทความเคลื่อนไหว |
 | `quantity_kg` | `REAL` | NOT NULL | จำนวน กก. (ค่าบวก = เพิ่ม, ค่าลบ = ลด) |
@@ -112,7 +117,11 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 - `doc_sequences(transaction_type, year_month, last_seq)`: Primary Key `(transaction_type, year_month)` รันเลขแบบ Atomic เช่น `BUY-256912-0001` (ปี พ.ศ. = ค.ศ. + 543)
 - `queue_sequences(queue_date, last_seq)`: Primary Key `queue_date` (`YYYY-MM-DD`) รันเลขคิวรายวัน `Q001`, `Q002`, ...
 
-### 3.8 `app_settings`, `audit_logs`, `error_logs`
+### 3.8 `milling_batches` & `milling_revisions` — ระบบสีข้าว
+- `milling_batches`: เก็บข้อมูลชุดสีข้าว (เลขชุด `MILL-...` หรือ `MILL-S1-...`, โกดัง/สินค้าข้าวเปลือกตั้งต้น, น้ำหนักเข้า, ผลผลิตแยกตามชนิดสินค้า, เปอร์เซ็นต์ผลผลิต/สูญเสีย, สถานะ `in_progress`/`completed`/`voided`)
+- `milling_revisions`: เก็บประวัติการแก้ไขชุดสีข้าวที่ปิดแล้วพร้อมเหตุผลและส่วนต่างสต็อก
+
+### 3.9 `app_settings`, `audit_logs`, `error_logs`
 - `app_settings(key PK, value)`: เก็บค่าคอนฟิกทั้งหมดของโรงสีและการพิมพ์แบบ Key-Value
 - `audit_logs(id, user_id, username, action, entity_type, entity_id, before_json, after_json, created_at)`: บันทึกประวัติการแก้ไขและเข้า/ออกระบบ
 - `error_logs(id, operation, username, error_message, context, created_at)`: บันทึกข้อผิดพลาดจาก Transaction ที่ Rollback

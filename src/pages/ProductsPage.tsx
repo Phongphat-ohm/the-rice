@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Edit3, Package, Plus, RefreshCw } from "lucide-react";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { categoryLabel, formatMoney } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -21,7 +21,8 @@ const CATEGORY_OPTIONS: { value: "all" | Product["category"]; label: string }[] 
 ];
 
 export function ProductsPage({ user }: { user: SessionUser }) {
-  const canManage = hasPermission(user, "products.manage");
+  const caps = useCapabilities();
+  const canManage = caps.canWriteMaster && hasPermission(user, "products.manage");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

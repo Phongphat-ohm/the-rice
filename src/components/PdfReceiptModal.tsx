@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Banknote, CheckCircle2, Download, ExternalLink, FileText, X } from "lucide-react";
-import { api } from "../lib/api";
+import { Banknote, CheckCircle2, Download, ExternalLink, FileText, RotateCcw, Stamp, X } from "lucide-react";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime } from "../lib/format";
-import { generateReceiptPdfBytes } from "../lib/pdfReceipt";
+import { generateReceiptPdfBytes, type ReceiptPrintMode } from "../lib/pdfReceipt";
 import { swal } from "../lib/swal";
 import type { AppSettings, PaperSize, SessionUser, WeighTicket } from "../types/models";
 import { PageLoader, Spinner } from "./Loading";
@@ -25,6 +25,7 @@ export function PdfReceiptModal({
   onTicketUpdated,
   onClose,
 }: Props) {
+  const caps = useCapabilities();
   const [ticket, setTicket] = useState<WeighTicket>(initialTicket);
   const [paperSize, setPaperSize] = useState<PaperSize>(
     settings.default_paper_size || "a5_landscape"
@@ -34,7 +35,7 @@ export function PdfReceiptModal({
   const computeDefaultPayer = (t: WeighTicket) =>
     t.payment_status === "paid"
       ? (t.paid_by || settings.sig_payer_name || "").trim()
-      : (settings.sig_payer_name || "").trim();
+      : "";
 
   const [weigherName, setWeigherName] = useState(() => computeDefaultWeigher(initialTicket));
   const [payerName, setPayerName] = useState(() => computeDefaultPayer(initialTicket));
@@ -53,6 +54,48 @@ export function PdfReceiptModal({
   // Wait until the PDF iframe finishes loading before playing the stamp animation.
   const [pendingStampAnim, setPendingStampAnim] = useState(justPaid);
   const [showStampAnim, setShowStampAnim] = useState(false);
+
+  const [printMode, setPrintMode] = useState<ReceiptPrintMode>("full");
+  const [showAlignmentGuides, setShowAlignmentGuides] = useState(false);
+  const [offsetXMm, setOffsetXMm] = useState<number>(0);
+  const [offsetYMm, setOffsetYMm] = useState<number>(0);
+
+  const canStampOnly = ticket.payment_status === "paid" && ticket.status !== "voided";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`therice_stamp_offset_${paperSize}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        setOffsetXMm(typeof parsed.x === "number" && Number.isFinite(parsed.x) ? parsed.x : 0);
+        setOffsetYMm(typeof parsed.y === "number" && Number.isFinite(parsed.y) ? parsed.y : 0);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setOffsetXMm(0);
+    setOffsetYMm(0);
+  }, [paperSize]);
+
+  const updateOffsets = (nextX: number, nextY: number) => {
+    const clamp = (v: number) => (Number.isFinite(v) ? Math.max(-30, Math.min(30, v)) : 0);
+    const x = clamp(nextX);
+    const y = clamp(nextY);
+    setOffsetXMm(x);
+    setOffsetYMm(y);
+    try {
+      localStorage.setItem(`therice_stamp_offset_${paperSize}`, JSON.stringify({ x, y }));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    if (!canStampOnly && printMode === "stamp_only") {
+      setPrintMode("full");
+    }
+  }, [canStampOnly, printMode]);
 
   useEffect(() => {
     setTicket(initialTicket);
@@ -83,14 +126,17 @@ export function PdfReceiptModal({
     const build = async () => {
       setGenerating(true);
       try {
-        const bytes = await generateReceiptPdfBytes(
-          ticket,
-          settings,
-          paperSize,
-          settings.allow_manual_signer_edit
+        const effectiveSigOverrides =
+          settings.allow_manual_signer_edit || printMode === "stamp_only"
             ? { weigherName, payerName, receiverName }
-            : undefined
-        );
+            : undefined;
+        const bytes = await generateReceiptPdfBytes(ticket, settings, paperSize, {
+          sigOverrides: effectiveSigOverrides,
+          printMode,
+          offsetXMm,
+          offsetYMm,
+          showAlignmentGuides,
+        });
         if (!active) return;
         setPdfBytes(bytes);
         const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" });
@@ -113,7 +159,18 @@ export function PdfReceiptModal({
       clearTimeout(timer);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [ticket, settings, paperSize, weigherName, payerName, receiverName]);
+  }, [
+    ticket,
+    settings,
+    paperSize,
+    weigherName,
+    payerName,
+    receiverName,
+    printMode,
+    offsetXMm,
+    offsetYMm,
+    showAlignmentGuides,
+  ]);
 
   const handleQuickPay = async () => {
     setPaying(true);
@@ -144,13 +201,24 @@ export function PdfReceiptModal({
     if (!pdfBytes) return;
     setSaving(true);
     try {
-      const filename = `${ticket.ticket_no}_${paperSize}.pdf`;
+      const filename = `${ticket.ticket_no}_${paperSize}${
+        printMode === "stamp_only" ? "_stamp" : ""
+      }.pdf`;
+      if (!caps.isDesktop && openAfterSave) {
+        if (pdfUrl) {
+          window.open(pdfUrl, "_blank", "noopener,noreferrer");
+          void swal.toastSuccess(`เปิดไฟล์ PDF ในแท็บใหม่แล้ว (${filename})`);
+        }
+        return;
+      }
       const savedPath = await api.saveExportFile(filename, Array.from(pdfBytes));
       if (openAfterSave) {
         await api.openFileInOs(savedPath);
         void swal.toastSuccess(`เปิดไฟล์ PDF เรียบร้อย (${filename})`);
-      } else {
+      } else if (caps.isDesktop) {
         void swal.alertSuccess("บันทึกไฟล์ PDF สำเร็จ", `ตำแหน่งไฟล์: ${savedPath}`);
+      } else {
+        void swal.toastSuccess(`ดาวน์โหลดไฟล์ ${filename} เรียบร้อยแล้ว`);
       }
     } catch (err) {
       void swal.alertError("บันทึกไฟล์ PDF ไม่สำเร็จ", String(err));
@@ -183,13 +251,14 @@ export function PdfReceiptModal({
 
   const isBuy = ticket.transaction_type === "buy";
   const canQuickPay =
+    caps.canWritePayments &&
     ticket.status === "completed" &&
     ticket.payment_status === "unpaid" &&
     hasPermission(user, "payments.pay");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-2 sm:p-4 backdrop-blur-xs">
+      <div className="flex h-[95dvh] sm:h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/90 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="rounded-xl bg-amber-100 p-2 text-amber-800">
@@ -239,10 +308,51 @@ export function PdfReceiptModal({
               </button>
             )}
 
+            <div
+              className="inline-flex rounded-xl border border-stone-300 bg-stone-100 p-0.5 text-xs font-semibold"
+              role="group"
+              aria-label="รูปแบบการพิมพ์"
+            >
+              <button
+                type="button"
+                aria-pressed={printMode === "full"}
+                onClick={() => setPrintMode("full")}
+                className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                  printMode === "full"
+                    ? "bg-white text-stone-900 shadow-xs"
+                    : "text-stone-600 hover:text-stone-900"
+                }`}
+              >
+                ใบเสร็จเต็มฉบับ
+              </button>
+              <button
+                type="button"
+                aria-pressed={printMode === "stamp_only"}
+                disabled={!canStampOnly}
+                title={
+                  canStampOnly
+                    ? "พิมพ์เฉพาะชื่อผู้จ่ายและตราปั๊มลงบนกระดาษใบเสร็จเดิม"
+                    : "ต้องจ่ายหรือรับเงินบิลนี้ก่อน จึงจะพิมพ์เฉพาะตราปั๊มได้"
+                }
+                onClick={() => setPrintMode("stamp_only")}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  !canStampOnly
+                    ? "text-stone-400 cursor-not-allowed"
+                    : printMode === "stamp_only"
+                    ? "bg-amber-700 text-white shadow-xs cursor-pointer"
+                    : "text-stone-700 hover:text-stone-900 cursor-pointer"
+                }`}
+              >
+                <Stamp className="h-3.5 w-3.5" aria-hidden="true" />
+                เฉพาะตราปั๊ม + ชื่อผู้จ่าย
+              </button>
+            </div>
+
             <select
               value={paperSize}
               onChange={(e) => setPaperSize(e.target.value as PaperSize)}
               disabled={generating}
+              aria-label="ขนาดกระดาษ"
               className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800"
             >
               <option value="a5_landscape">A5 แนวนอน (210 × 148 มม.)</option>
@@ -331,7 +441,76 @@ export function PdfReceiptModal({
           </div>
         )}
 
-        {settings.allow_manual_signer_edit && (
+        {printMode === "stamp_only" && canStampOnly && (
+          <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 font-semibold text-stone-700">
+                  <span>{isBuy ? "ชื่อผู้จ่ายเงิน:" : "ชื่อผู้รับเงิน:"}</span>
+                  <input
+                    type="text"
+                    value={payerName}
+                    onChange={(e) => setPayerName(e.target.value)}
+                    placeholder="ระบุชื่อผู้จ่าย/ผู้รับเงิน"
+                    className="w-44 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-900 focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex items-center gap-1.5 font-semibold text-stone-700">
+                  <span>ชดเชย X (มม.):</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={-30}
+                    max={30}
+                    value={offsetXMm}
+                    onChange={(e) => updateOffsets(parseFloat(e.target.value || "0"), offsetYMm)}
+                    className="w-18 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-mono-num text-stone-900 focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex items-center gap-1.5 font-semibold text-stone-700">
+                  <span>ชดเชย Y (มม.):</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={-30}
+                    max={30}
+                    value={offsetYMm}
+                    onChange={(e) => updateOffsets(offsetXMm, parseFloat(e.target.value || "0"))}
+                    className="w-18 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-mono-num text-stone-900 focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+
+                {(offsetXMm !== 0 || offsetYMm !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => updateOffsets(0, 0)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    รีเซ็ต 0
+                  </button>
+                )}
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 font-medium text-stone-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAlignmentGuides}
+                  onChange={(e) => setShowAlignmentGuides(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-amber-700 cursor-pointer"
+                />
+                <span>แสดงเส้นประเทียบตำแหน่ง (ทดสอบกระดาษเปล่า)</span>
+              </label>
+            </div>
+            <p className="mt-1.5 text-[11px] text-amber-900/90">
+              วางกระดาษใบเสร็จเดิมเข้าเครื่องพิมพ์ตามขนาดกระดาษที่เลือก ({paperSize === "a5_landscape" ? "A5 แนวนอน" : paperSize === "a4_half_duplicate" ? "A4 แนวตั้ง ต้นฉบับ+สำเนา" : "A4 เต็มแผ่น"}) ระบบจะพิมพ์เฉพาะชื่อผู้จ่ายและตราประทับลงตำแหน่งเดิมอัตโนมัติ
+            </p>
+          </div>
+        )}
+
+        {settings.allow_manual_signer_edit && printMode === "full" && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 border-b border-stone-200 bg-white px-5 py-2.5 text-xs">
             <div className="flex items-center gap-2">
               <span className="shrink-0 font-semibold text-stone-500">ผู้ชั่ง:</span>
@@ -351,8 +530,13 @@ export function PdfReceiptModal({
                 type="text"
                 value={payerName}
                 onChange={(e) => setPayerName(e.target.value)}
-                placeholder="อัตโนมัติหลังจ่าย/รับเงิน"
-                className="w-full rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs focus:border-amber-600 focus:bg-white focus:outline-none"
+                disabled={ticket.payment_status !== "paid"}
+                placeholder={
+                  ticket.payment_status === "paid"
+                    ? "อัตโนมัติหลังจ่าย/รับเงิน"
+                    : "เว้นว่างจนกว่าจะจ่าย/รับเงิน"
+                }
+                className="w-full rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs focus:border-amber-600 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
             <div className="flex items-center gap-2">

@@ -11,7 +11,7 @@ use the_rice_core::validation::{
 
 use crate::commands::warehouse_cmd::record_stock_movement;
 use crate::db::{
-    active_station_code, next_queue_code_in, next_ticket_number_in,
+    active_station_code, next_queue_code_in, next_ticket_number_in, outbox,
     parse_date_exclusive_upper_bound, parse_date_lower_bound, with_transaction, write_audit_log,
 };
 use crate::domain::calculator::{
@@ -142,7 +142,7 @@ pub fn save_pending_ticket(
     PriceUnit::from_str(&req.price_unit)?;
     MoneyDeductMode::from_str(&req.money_deduct_mode)?;
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "SAVE_PENDING_TICKET", &user.username, |tx| {
+    let ticket = with_transaction(&mut conn, &state.paths.logs_dir, "SAVE_PENDING_TICKET", &user.username, |tx| {
         let station_code = active_station_code(tx);
         let ticket_no =
             next_ticket_number_in(tx, &req.transaction_type, station_code.as_deref())?;
@@ -200,6 +200,7 @@ pub fn save_pending_ticket(
         )?;
 
         let id = tx.last_insert_rowid();
+        outbox::enqueue_weigh_ticket(tx, id, "insert")?;
         let ticket = load_ticket_by_id(tx, id)?;
         write_audit_log(
             tx,
@@ -212,7 +213,9 @@ pub fn save_pending_ticket(
         )?;
 
         Ok(ticket)
-    })
+    })?;
+    state.notify_sync();
+    Ok(ticket)
 }
 
 #[tauri::command]
@@ -233,7 +236,7 @@ pub fn complete_ticket(
         require_permission(&conn, &session, perm)?
     };
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "COMPLETE_TICKET", &user.username, |tx| {
+    let completed = with_transaction(&mut conn, &state.paths.logs_dir, "COMPLETE_TICKET", &user.username, |tx| {
         let rounding_mode = get_rounding_mode(tx);
 
         let calc = calculate_ticket(&CalculationInput {
@@ -409,6 +412,9 @@ pub fn complete_ticket(
             new_id
         };
 
+        let op = if req.ticket_id.is_some() { "update" } else { "insert" };
+        outbox::enqueue_weigh_ticket(tx, id, op)?;
+
         let completed = load_ticket_by_id(tx, id)?;
 
         if let Some(wh_id) = completed.warehouse_id {
@@ -433,7 +439,9 @@ pub fn complete_ticket(
         }
 
         Ok(completed)
-    })
+    })?;
+    state.notify_sync();
+    Ok(completed)
 }
 
 #[tauri::command]
@@ -689,7 +697,7 @@ pub fn mark_ticket_paid(
 
     validate_payment_method(&req.payment_method)?;
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "MARK_TICKET_PAID", &user.username, |tx| {
+    let after = with_transaction(&mut conn, &state.paths.logs_dir, "MARK_TICKET_PAID", &user.username, |tx| {
         let before = load_ticket_by_id(tx, req.ticket_id)?;
 
         let current_status = TicketStatus::from_str(&before.status)?;
@@ -715,6 +723,7 @@ pub fn mark_ticket_paid(
             ],
         )?;
 
+        outbox::enqueue_weigh_ticket(tx, req.ticket_id, "update")?;
         let after = load_ticket_by_id(tx, req.ticket_id)?;
         write_audit_log(
             tx,
@@ -727,7 +736,9 @@ pub fn mark_ticket_paid(
         )?;
 
         Ok(after)
-    })
+    })?;
+    state.notify_sync();
+    Ok(after)
 }
 
 pub(crate) fn void_ticket_in_tx(
@@ -785,6 +796,7 @@ pub(crate) fn void_ticket_in_tx(
         }
     }
 
+    outbox::enqueue_weigh_ticket(tx, ticket_id, "update")?;
     let after = load_ticket_by_id(tx, ticket_id)?;
     let audit_action = if was_paid {
         "VOID_PAID_TICKET"
@@ -829,9 +841,11 @@ pub fn void_ticket(
     };
 
     let confirmed = confirm_paid_void.unwrap_or(false);
-    with_transaction(&mut conn, &state.paths.logs_dir, "VOID_TICKET", &admin.username, |tx| {
+    let ticket = with_transaction(&mut conn, &state.paths.logs_dir, "VOID_TICKET", &admin.username, |tx| {
         void_ticket_in_tx(tx, &admin, ticket_id, trimmed, confirmed)
-    })
+    })?;
+    state.notify_sync();
+    Ok(ticket)
 }
 
 #[cfg(test)]

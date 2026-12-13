@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Building2, Edit3, Plus, RefreshCw } from "lucide-react";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { companyTypeLabel } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -17,7 +17,8 @@ const TYPE_OPTIONS: { value: "all" | Company["company_type"]; label: string }[] 
 ];
 
 export function CompaniesPage({ user }: { user: SessionUser }) {
-  const canManage = hasPermission(user, "companies.manage");
+  const caps = useCapabilities();
+  const canManage = caps.canWriteMaster && hasPermission(user, "companies.manage");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

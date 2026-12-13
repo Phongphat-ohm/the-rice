@@ -3,6 +3,7 @@ node_modules/
 
 # Frontend build output
 dist/
+dist-web/
 dist-ssr/
 
 # Rust / Tauri build artifacts

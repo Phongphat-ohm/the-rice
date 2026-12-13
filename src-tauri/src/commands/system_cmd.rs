@@ -7,7 +7,8 @@ use tauri::State;
 
 use crate::db::migrations::run_migrations;
 use crate::db::{
-    open_connection, perform_online_backup, validate_backup_file, with_transaction, write_audit_log,
+    open_connection, outbox, perform_online_backup, validate_backup_file, with_transaction,
+    write_audit_log,
 };
 use crate::domain::scale::ScaleReading;
 use crate::error::{AppError, AppResult};
@@ -139,10 +140,12 @@ pub fn update_settings(
                 )?;
             }
             write_audit_log(tx, &admin, "UPDATE_SETTINGS", "settings", "global", None, None)?;
+            outbox::enqueue_app_settings(tx)?;
             Ok(())
         })?;
     }
 
+    state.notify_sync();
     get_settings(state)
 }
 
@@ -274,6 +277,8 @@ pub fn restore_backup(state: State<AppState>, backup_path: String) -> AppResult<
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
         require_permission(&conn_guard, &session, "settings.backup")?
     };
+
+    ensure_offline_for_destructive_db_op(&conn_guard, "กู้คืนไฟล์สำรอง .db")?;
 
     let src_path = PathBuf::from(&backup_path);
     validate_backup_file(&src_path)?;
@@ -428,6 +433,21 @@ pub fn open_file_in_os(state: State<AppState>, path: String) -> AppResult<()> {
 /// Clears transactional data (and, for `factory_reset`, master data and device
 /// configuration). Station counters and the sync outbox/conflict queue are
 /// always cleared so numbering restarts and no stale events stay queued.
+/// Phase 4.5 guard: while the device is paired in `online` mode, destructive local
+/// database operations (`restore_backup`, `reset_system`) are forbidden so stale
+/// local snapshots can never overwrite Cloud data.
+pub(crate) fn ensure_offline_for_destructive_db_op(
+    conn: &rusqlite::Connection,
+    action_label: &str,
+) -> AppResult<()> {
+    if outbox::online_device_meta(conn).is_some() {
+        return Err(AppError::Validation(format!(
+            "ไม่อนุญาตให้{action_label}ขณะอยู่ในโหมด Online Sync เพื่อป้องกันข้อมูลเก่าทับ Cloud กรุณาใช้ 'Re-sync จาก Cloud' หรือสลับเป็นโหมดออฟไลน์ก่อน"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_reset(tx: &rusqlite::Connection, mode: &str) -> AppResult<()> {
     tx.execute_batch(
         "
@@ -486,6 +506,8 @@ pub fn reset_system(
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
         require_permission(&conn, &session, "settings.reset")?
     };
+
+    ensure_offline_for_destructive_db_op(&conn, "ล้างข้อมูลหรือรีเซ็ตระบบบนเครื่อง")?;
 
     let current_hash: String = conn.query_row(
         "SELECT password_hash FROM users WHERE id = ?1",
@@ -590,6 +612,25 @@ mod tests {
             .query_row("SELECT mode FROM device_config WHERE id = 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mode, "offline");
+    }
+
+    #[test]
+    fn test_online_mode_blocks_local_restore_and_reset() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        // Offline mode allows local restore/reset
+        assert!(ensure_offline_for_destructive_db_op(&conn, "กู้คืนไฟล์สำรอง .db").is_ok());
+
+        // Online mode blocks local restore/reset
+        conn.execute(
+            "UPDATE device_config SET mode = 'online', station_code = 'S1', device_id = 'dev-1' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            ensure_offline_for_destructive_db_op(&conn, "กู้คืนไฟล์สำรอง .db"),
+            Err(AppError::Validation(_))
+        ));
     }
 
     #[test]

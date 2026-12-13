@@ -16,7 +16,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { categoryLabel, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -33,9 +33,10 @@ import { Spinner } from "../components/Loading";
 import { Autocomplete } from "../components/Autocomplete";
 
 export function WarehousePage({ user }: { user: SessionUser }) {
-  const canManage = hasPermission(user, "warehouse.manage");
-  const canAdjust = hasPermission(user, "warehouse.adjust");
-  const canTransfer = hasPermission(user, "warehouse.transfer");
+  const caps = useCapabilities();
+  const canManage = caps.canWriteWarehouses && hasPermission(user, "warehouse.manage");
+  const canAdjust = caps.canWriteStock && hasPermission(user, "warehouse.adjust");
+  const canTransfer = caps.canWriteStock && hasPermission(user, "warehouse.transfer");
   const [loading, setLoading] = useState(true);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [products, setProducts] = useState<Product[]>([]);

@@ -3,16 +3,18 @@ import {
   AlertTriangle,
   Bug,
   Building2,
+  Cloud,
+  CloudUpload,
   Database,
   History,
   KeyRound,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Trash2,
 } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { formatBytes, formatThaiDateTime } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -25,14 +27,21 @@ import type {
   QueueSlipWidth,
   RoundingMode,
   SessionUser,
+  SyncStatus,
 } from "../types/models";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Loading";
+import { OnlineSyncSettingsPanel } from "../components/OnlineSyncSettingsPanel";
+import { SyncConflictsPanel } from "../components/SyncConflictsPanel";
+import { MigrationWizardPanel } from "../components/MigrationWizardPanel";
 
 interface Props {
   user: SessionUser;
   settings: AppSettings;
+  initialTab?: string;
+  syncStatus?: SyncStatus;
+  onSyncStatusChange?: (s: SyncStatus) => void;
   onSettingsUpdated: (s: AppSettings) => void;
   onUserUpdated: (u: SessionUser) => void;
   onFactoryReset: () => void;
@@ -41,6 +50,9 @@ interface Props {
 type SettingsSection =
   | "mill"
   | "printing"
+  | "sync"
+  | "migration"
+  | "conflicts"
   | "password"
   | "audit"
   | "errors"
@@ -50,17 +62,32 @@ type SettingsSection =
 export function SettingsPage({
   user,
   settings,
+  initialTab,
+  syncStatus,
+  onSyncStatusChange,
   onSettingsUpdated,
   onUserUpdated,
   onFactoryReset,
 }: Props) {
+  const caps = useCapabilities();
   const canGeneral = hasPermission(user, "settings.general");
-  const canAudit = hasPermission(user, "settings.audit");
-  const canErrors = hasPermission(user, "settings.errors");
-  const canBackup = hasPermission(user, "settings.backup");
-  const canReset = hasPermission(user, "settings.reset");
+  const canWriteGeneral = caps.canWriteSettings && canGeneral;
+  const canAudit = caps.isDesktop && hasPermission(user, "settings.audit");
+  const canErrors = caps.isDesktop && hasPermission(user, "settings.errors");
+  const canBackup = caps.isDesktop && hasPermission(user, "settings.backup");
+  const canReset = caps.isDesktop && hasPermission(user, "settings.reset");
+  const canConflicts = hasPermission(user, "settings.general") || hasPermission(user, "settings.audit");
+  const isOnlineMode = syncStatus?.mode === "online";
 
-  const [section, setSection] = useState<SettingsSection>(canGeneral ? "mill" : "password");
+  const [section, setSection] = useState<SettingsSection>(
+    initialTab === "sync" && caps.isDesktop && canGeneral
+      ? "sync"
+      : initialTab === "conflicts" && canConflicts
+        ? "conflicts"
+        : canGeneral
+          ? "mill"
+          : "password"
+  );
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -115,8 +142,39 @@ export function SettingsPage({
   };
 
   useEffect(() => {
+    if (initialTab === "sync" && canGeneral) setSection("sync");
+    else if (initialTab === "conflicts" && (canGeneral || canAudit)) setSection("conflicts");
+  }, [initialTab, canGeneral, canAudit]);
+
+  useEffect(() => {
     void loadSectionData(section);
   }, [section]);
+
+  const handleResyncFromCloud = async () => {
+    const ok = await swal.confirm({
+      title: "Re-sync สร้างฐานข้อมูลใหม่จาก Cloud?",
+      text: "ระบบจะสำรองฐานข้อมูลเครื่องนี้ไว้ก่อน จากนั้นล้างข้อมูลในเครื่องและดึงข้อมูลล่าสุดทั้งหมดจาก Cloud กลับมาใหม่",
+      confirmText: "เริ่ม Re-sync จาก Cloud",
+      danger: true,
+    });
+    if (!ok) return;
+    setSaving(true);
+    try {
+      const res = await api.resyncFromCloud();
+      await loadSectionData("backup");
+      if (onSyncStatusChange) {
+        onSyncStatusChange(await api.getSyncStatus());
+      }
+      await swal.alertSuccess(
+        "Re-sync จาก Cloud สำเร็จ",
+        `ดึงข้อมูลกลับมา ${res.pulled_events} รายการ (สำรองข้อมูลเดิมไว้ที่ ${res.backup_filename})`
+      );
+    } catch (err) {
+      void swal.alertError("ไม่สามารถ Re-sync จาก Cloud ได้", String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSaveSettings = async () => {
     setSaving(true);
@@ -200,6 +258,8 @@ export function SettingsPage({
   };
 
   const handleBrowseRestore = async () => {
+    if (!caps.isDesktop) return;
+    const { open } = await import("@tauri-apps/plugin-dialog");
     const selected = await open({
       multiple: false,
       filters: [{ name: "SQLite Database", extensions: ["db"] }],
@@ -269,15 +329,18 @@ export function SettingsPage({
       key: "actions",
       header: "กู้คืน",
       align: "right",
-      render: (b) => (
-        <button
-          disabled={saving}
-          onClick={() => void handleRestoreBackup(b.full_path)}
-          className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
-        >
-          กู้คืนชุดนี้
-        </button>
-      ),
+      render: (b) =>
+        isOnlineMode ? (
+          <span className="text-[11px] text-stone-500">ล็อกในโหมด Online</span>
+        ) : (
+          <button
+            disabled={saving}
+            onClick={() => void handleRestoreBackup(b.full_path)}
+            className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+          >
+            กู้คืนชุดนี้
+          </button>
+        ),
     },
   ];
 
@@ -290,6 +353,9 @@ export function SettingsPage({
       items: [
         { id: "mill", label: "ข้อมูลโรงสีข้าว", icon: Building2, allowed: canGeneral },
         { id: "printing", label: "เอกสารและการพิมพ์", icon: Printer, allowed: canGeneral },
+        { id: "sync", label: "ระบบ Online Sync", icon: Cloud, allowed: caps.isDesktop && canGeneral },
+        { id: "migration", label: "อัปเกรดขึ้นระบบ Online", icon: CloudUpload, allowed: caps.isDesktop && canGeneral && canBackup },
+        { id: "conflicts", label: "คิวข้อขัดแย้ง (Conflicts)", icon: AlertTriangle, allowed: canConflicts },
       ],
     },
     {
@@ -385,10 +451,16 @@ export function SettingsPage({
                 </div>
               </div>
               <div className="flex justify-end pt-2 border-t border-stone-100">
-                <button disabled={saving} onClick={() => void handleSaveSettings()} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer">
-                  {saving ? <Spinner /> : <Save className="h-4 w-4" />}
-                  บันทึกข้อมูลโรงสี
-                </button>
+                {canWriteGeneral ? (
+                  <button disabled={saving} onClick={() => void handleSaveSettings()} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer">
+                    {saving ? <Spinner /> : <Save className="h-4 w-4" />}
+                    บันทึกข้อมูลโรงสี
+                  </button>
+                ) : (
+                  <span className="text-xs font-medium text-stone-500">
+                    โหมดดูข้อมูลบนเว็บ (Read-Only) ไม่สามารถแก้ไขการตั้งค่าได้
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -498,10 +570,16 @@ export function SettingsPage({
                 </div>
               </div>
               <div className="flex justify-end pt-2 border-t border-stone-100">
-                <button disabled={saving} onClick={() => void handleSaveSettings()} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer">
-                  {saving ? <Spinner /> : <Save className="h-4 w-4" />}
-                  บันทึกการตั้งค่าเอกสารและการพิมพ์
-                </button>
+                {canWriteGeneral ? (
+                  <button disabled={saving} onClick={() => void handleSaveSettings()} className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer">
+                    {saving ? <Spinner /> : <Save className="h-4 w-4" />}
+                    บันทึกการตั้งค่าเอกสารและการพิมพ์
+                  </button>
+                ) : (
+                  <span className="text-xs font-medium text-stone-500">
+                    โหมดดูข้อมูลบนเว็บ (Read-Only) ไม่สามารถแก้ไขการตั้งค่าได้
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -553,8 +631,43 @@ export function SettingsPage({
             </div>
           )}
 
+          {section === "sync" && canGeneral && syncStatus && onSyncStatusChange && (
+            <OnlineSyncSettingsPanel
+              syncStatus={syncStatus}
+              onSyncStatusChange={onSyncStatusChange}
+            />
+          )}
+
+          {section === "migration" && canGeneral && canBackup && onSyncStatusChange && (
+            <MigrationWizardPanel
+              onMigrationCompleted={(st) => {
+                onSyncStatusChange(st);
+                setSection("sync");
+              }}
+            />
+          )}
+
+          {section === "conflicts" && (canGeneral || canAudit) && (
+            <SyncConflictsPanel
+              canResolve={canGeneral}
+              onResolved={() => {
+                if (onSyncStatusChange) {
+                  void api.getSyncStatus().then(onSyncStatusChange).catch(() => {});
+                }
+              }}
+            />
+          )}
+
           {section === "backup" && canBackup && (
             <div className="space-y-4">
+              {isOnlineMode && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 text-xs text-amber-900 flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>โหมด Online Sync เปิดใช้งานอยู่:</strong> ระบบปิดการกู้คืนไฟล์ <code className="font-mono">.db</code> เก่าบนเครื่องเพื่อป้องกันข้อมูลเก่าทับข้อมูลล่าสุดบน Cloud หากต้องการสร้างฐานข้อมูลใหม่ให้ใช้ปุ่ม <strong>Re-sync จาก Cloud</strong> แทน
+                  </div>
+                </div>
+              )}
               <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-stone-900">สำรองและกู้คืนฐานข้อมูล SQLite</h2>
@@ -567,10 +680,17 @@ export function SettingsPage({
                     {saving ? <Spinner /> : <Database className="h-4 w-4" />}
                     สำรองข้อมูลทันที
                   </button>
-                  <button disabled={saving} onClick={() => void handleBrowseRestore()} className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer">
-                    <RotateCcw className="h-4 w-4" />
-                    เลือกไฟล์ .db กู้คืน
-                  </button>
+                  {isOnlineMode ? (
+                    <button disabled={saving} onClick={() => void handleResyncFromCloud()} className="inline-flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer">
+                      <RefreshCw className="h-4 w-4" />
+                      Re-sync จาก Cloud
+                    </button>
+                  ) : (
+                    <button disabled={saving} onClick={() => void handleBrowseRestore()} className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer">
+                      <RotateCcw className="h-4 w-4" />
+                      เลือกไฟล์ .db กู้คืน
+                    </button>
+                  )}
                 </div>
               </div>
               <DataTable data={backups} columns={backupCols} rowKey={(b) => b.filename} loading={loading} searchPlaceholder="ค้นหาชื่อไฟล์สำรอง..." />
@@ -579,6 +699,14 @@ export function SettingsPage({
 
           {section === "reset" && canReset && (
             <div className="space-y-4">
+              {isOnlineMode && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs text-red-900 flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>ไม่อนุญาตให้ล้างข้อมูลบนเครื่องขณะอยู่ในโหมด Online Sync:</strong> กรุณาสลับเป็นโหมดออฟไลน์ในหน้า <strong>ระบบ Online Sync</strong> ก่อน หรือดำเนินการผ่านผู้ดูแลระบบฝั่ง Cloud
+                  </div>
+                </div>
+              )}
               <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 text-xs text-amber-900 flex items-start gap-2.5">
                 <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                 <div>
@@ -597,12 +725,13 @@ export function SettingsPage({
                     </p>
                   </div>
                   <button
+                    disabled={isOnlineMode}
                     onClick={() => {
                       setResetMode("transactions_only");
                       setResetPassword("");
                       setResetConfirmText("");
                     }}
-                    className="w-full rounded-xl border border-amber-400 bg-amber-50 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    className="w-full rounded-xl border border-amber-400 bg-amber-50 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     ล้างเฉพาะรายการชั่งและสต็อก
                   </button>
@@ -617,12 +746,13 @@ export function SettingsPage({
                     </p>
                   </div>
                   <button
+                    disabled={isOnlineMode}
                     onClick={() => {
                       setResetMode("factory_reset");
                       setResetPassword("");
                       setResetConfirmText("");
                     }}
-                    className="w-full rounded-xl bg-red-600 py-2 text-sm font-bold text-white hover:bg-red-700 cursor-pointer"
+                    className="w-full rounded-xl bg-red-600 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     คืนค่าโรงงานทั้งหมด (100%)
                   </button>

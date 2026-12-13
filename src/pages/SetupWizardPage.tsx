@@ -42,6 +42,11 @@ export function SetupWizardPage({ onSetupCompleted }: Props) {
   const [whLocation, setWhLocation] = useState("");
   const [whCap, setWhCap] = useState("500");
   const [includeStarterProducts, setIncludeStarterProducts] = useState(false);
+  const [syncMode, setSyncMode] = useState<"offline" | "online">("offline");
+  const [syncServerUrl, setSyncServerUrl] = useState("http://127.0.0.1:8080");
+  const [syncStationCode, setSyncStationCode] = useState("S1");
+  const [syncCloudUsername, setSyncCloudUsername] = useState("admin");
+  const [syncCloudPassword, setSyncCloudPassword] = useState("");
 
   const validateStep1 = () => {
     if (!millName.trim()) {
@@ -97,6 +102,23 @@ export function SetupWizardPage({ onSetupCompleted }: Props) {
         warehouse_capacity_tons: parseFloat(whCap) || 0,
         include_starter_products: includeStarterProducts,
       });
+
+      if (syncMode === "online") {
+        try {
+          await api.configureOnlineSync({
+            server_url: syncServerUrl.trim(),
+            station_code: syncStationCode.trim().toUpperCase(),
+            device_name: `Station ${syncStationCode.trim().toUpperCase()}`,
+            username: syncCloudUsername.trim(),
+            password: syncCloudPassword,
+          });
+        } catch (syncErr) {
+          void swal.toastError(
+            `ตั้งค่าโรงสีสำเร็จแล้ว แต่ยังเชื่อมต่อ Online Sync ไม่ได้: ${String(syncErr)} (ตั้งค่าภายหลังได้ที่หน้าตั้งค่า)`
+          );
+        }
+      }
+
       await swal.alertSuccess(
         "ตั้งค่าระบบเริ่มต้นสำเร็จ!",
         `ยินดีต้อนรับสู่ ${millName} ระบบพร้อมใช้งานแล้ว`
@@ -373,6 +395,77 @@ export function SetupWizardPage({ onSetupCompleted }: Props) {
                       </div>
                     </span>
                   </label>
+                </div>
+
+                {/* Phase 4.3: Offline vs Online Sync Mode Selector */}
+                <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-4 space-y-3">
+                  <div className="text-xs font-bold text-stone-800">
+                    โหมดการทำงานของเครื่องชั่งนี้
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSyncMode("offline")}
+                      className={`rounded-xl border px-3.5 py-2.5 text-left text-xs transition cursor-pointer ${
+                        syncMode === "offline"
+                          ? "border-amber-600 bg-amber-50 text-amber-950 font-semibold"
+                          : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                      }`}
+                    >
+                      <div>ออฟไลน์ล้วน (Offline)</div>
+                      <div className="mt-0.5 font-normal text-stone-500">
+                        ใช้งานเครื่องเดียว ไม่ต้องต่ออินเทอร์เน็ต
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSyncMode("online")}
+                      className={`rounded-xl border px-3.5 py-2.5 text-left text-xs transition cursor-pointer ${
+                        syncMode === "online"
+                          ? "border-amber-600 bg-amber-50 text-amber-950 font-semibold"
+                          : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                      }`}
+                    >
+                      <div>เชื่อมต่อ Online Sync</div>
+                      <div className="mt-0.5 font-normal text-stone-500">
+                        ซิงค์ข้อมูลหลายเครื่องชั่งผ่าน Cloud Server
+                      </div>
+                    </button>
+                  </div>
+
+                  {syncMode === "online" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <input
+                        type="url"
+                        value={syncServerUrl}
+                        onChange={(e) => setSyncServerUrl(e.target.value)}
+                        placeholder="Server URL เช่น http://127.0.0.1:8080"
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-mono-num sm:col-span-2"
+                      />
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={syncStationCode}
+                        onChange={(e) => setSyncStationCode(e.target.value.toUpperCase())}
+                        placeholder="Station Code (เช่น S1)"
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-mono-num uppercase"
+                      />
+                      <input
+                        type="text"
+                        value={syncCloudUsername}
+                        onChange={(e) => setSyncCloudUsername(e.target.value)}
+                        placeholder="ชื่อผู้ใช้ Cloud Admin"
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="password"
+                        value={syncCloudPassword}
+                        onChange={(e) => setSyncCloudPassword(e.target.value)}
+                        placeholder="รหัสผ่าน Cloud Admin"
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs sm:col-span-2"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}

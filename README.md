@@ -1,6 +1,6 @@
-# The Rice — โปรแกรมบริหารจัดการโรงสีข้าว (Desktop Application)
+# The Rice v2.0.0 — โปรแกรมบริหารจัดการโรงสีข้าว (Hybrid Desktop + Cloud Sync & Web View)
 
-**The Rice** เป็นแอปพลิเคชันเดสก์ท็อปสำหรับบริหารจัดการโรงสีข้าวแบบครบวงจร ทำงานแบบ Offline-first บนเครื่องคอมพิวเตอร์โดยตรง พัฒนาด้วย **Tauri v2 (Rust + SQLite)** ร่วมกับ **React + TypeScript + Tailwind CSS**
+**The Rice** เป็นแอปพลิเคชันบริหารจัดการโรงสีข้าวแบบครบวงจรที่ทำงานได้ทั้งแบบ **Offline-First บนเดสก์ท็อป** และ **Hybrid Cloud Sync + Web View** พัฒนาด้วย **Tauri v2 (Rust + SQLite)**, **Cloud API Server (Rust Axum + PostgreSQL)** และ **React 19 + TypeScript + Tailwind CSS** (แชร์ Business Logic ผ่าน `the-rice-core`)
 
 ---
 
@@ -31,9 +31,10 @@
 - **บัตรคิวรถชั่งเข้า (Queue Slip)**: รองรับเครื่องพิมพ์ใบเสร็จความร้อนขนาด **58mm** และ **80mm** พร้อม QR Code
 - **ใบชั่งน้ำหนัก / ใบเสร็จ (Receipt PDF)**: รองรับขนาดกระดาษ **A5 แนวนอน**, **A4 ครึ่งแผ่น (ต้นฉบับ/สำเนา)** และ **A4 เต็มแผ่น** พร้อมตราประทับ "จ่ายเงินแล้ว / รับเงินแล้ว" อัตโนมัติ และตั้งค่าชื่อผู้ลงนามได้
 
-### 5. คลังสินค้า / โกดัง (Warehouse & Stock)
-- จัดการหลายโกดังพร้อมกำหนดความจุ (ตัน) และดูสรุปยอดคงเหลือแยกตามโกดังและสินค้า
-- บันทึกความเคลื่อนไหวสต็อกอัตโนมัติจากบิลรับซื้อ-ขายออก (`in`, `out`, `void_reversal`)
+### 5. ระบบสีข้าว (Milling Batches) และคลังสินค้า / โกดัง (Warehouse & Stock)
+- **ระบบสีข้าว (Milling)**: บันทึกชุดการสีข้าวแบบ 2 ขั้นตอน (เริ่มสี → ปิดชุด/แก้ไข) คำนวณเปอร์เซ็นต์ผลผลิต (`yield`) และยอดสูญเสีย (`loss`) ฝั่ง Rust (`the-rice-core`), ตัดสต็อกข้าวเปลือกและรับเข้าข้าวสาร/ปลายข้าว/รำ/แกลบอัตโนมัติ พร้อมประวัติ Revision และยกเลิกคืนสต็อก (`void_reversal`)
+- จัดการหลายโกดังพร้อมกำหนดความจุ (ตัน) และดูสรุปยอดคงเหลือจัดกลุ่มด้วย `product_id` แยกตามโกดังและสินค้า
+- บันทึกความเคลื่อนไหวสต็อกอัตโนมัติจากบิลรับซื้อ-ขายออกและการสีข้าว (`in`, `out`, `void_reversal`)
 - รองรับการ **ปรับยอดสต็อก (`adjust`)** และการ **โอนย้ายสินค้าระหว่างโกดัง (`transfer_in` / `transfer_out`)**
 
 ### 6. รายงาน กราฟ และการส่งออกข้อมูล
@@ -46,10 +47,16 @@
 - จัดการ **สินค้า** ครอบคลุมหมวดหมู่ ข้าวเปลือก (`paddy`), ข้าวสาร (`milled_rice`), ปลายข้าว (`broken_rice`), รำ (`bran`), แกลบ (`husk`), และอื่นๆ (`other`) พร้อมกำหนดราคาและโกดังเริ่มต้น
 
 ### 8. ความปลอดภัย การสำรองข้อมูล และบันทึกตรวจสอบ
-- **Authentication & RBAC**: เข้ารหัสรหัสผ่านด้วย **Argon2** แบ่งสิทธิ์ผู้ใช้เป็น `admin` (ผู้ดูแลระบบ) และ `operator` (พนักงานชั่ง)
+- **Authentication & RBAC**: เข้ารหัสรหัสผ่านด้วย **Argon2id** พร้อมระบบสิทธิ์แบบ **Permission-Based RBAC** (`super_admin`, `operator`, custom roles และ user overrides) ทั้งฝั่ง Desktop และ Cloud
 - **Audit Logs & Error Logs**: บันทึกประวัติการเปลี่ยนแปลงข้อมูลสำคัญในตาราง `audit_logs` และบันทึกข้อผิดพลาดทั้งในฐานข้อมูล (`error_logs`) และไฟล์ `logs/error.log`
 - **ฐานข้อมูล SQLite (WAL Mode)**: ใช้ Transaction แบบ `IMMEDIATE` พร้อม Rollback อัตโนมัติเมื่อเกิดข้อผิดพลาด
-- **สำรองและกู้คืนข้อมูล**: สำรองฐานข้อมูลอัตโนมัติวันละ 1 ครั้งด้วย SQLite Online Backup API พร้อมสั่งสำรอง กู้คืน (พร้อมตรวจสอบความถูกต้องของไฟล์ก่อนกู้คืน) และรีเซ็ตระบบ (Factory Reset)
+- **สำรองและกู้คืนข้อมูล**: สำรองฐานข้อมูลอัตโนมัติวันละ 1 ครั้งด้วย SQLite Online Backup API พร้อมสั่งสำรอง กู้คืน (โหมด Offline) หรือ **Re-sync จาก Cloud** (โหมด Online เพื่อป้องกันไฟล์เก่าทับฐานข้อมูลกลาง)
+
+### 9. โหมด Online Cloud Sync และ Web View (Phase 1–7)
+- **Hybrid Offline-First Sync**: เครื่องชั่งแต่ละเครื่อง (`S1`, `S2`, ...) ชั่งน้ำหนักแบบออฟไลน์ได้ด้วยเลขเอกสาร/คิวแยกสถานี (`BUY-S1-256912-0001`, `S1-Q001`) และ UUIDv7 เมื่อต่อเน็ตจะ Push จาก Transactional Outbox ขึ้น Cloud ทันที รับสัญญาณ Pull แบบ Real-Time ผ่าน **SSE** พร้อม Fallback Polling ทุก 30 วินาที
+- **Conflict Resolution Queue**: ตรวจจับความขัดแย้งอัตโนมัติ (เช่น บิลที่ชำระเงินแล้วเทียบกับการยกเลิกพร้อมกัน) และให้ผู้ดูแลตัดสินใจผ่านหน้า Conflict Queue
+- **Legacy Offline-to-Online Migration Wizard**: ตรวจสอบความสมบูรณ์ของ `therice.db` เดิม อัปโหลดแบบ Idempotent Chunk และเทียบยอด Parity 100% ก่อนสลับเป็นโหมด Online
+- **Web View (Browser)**: เปิดดู Dashboard, รายงาน, Export Excel/CSV และพรีวิวใบเสร็จ PDF ภาษาไทยบนคอมพิวเตอร์/มือถือผ่าน `HttpApiTransport` (โหมด Read-Only เป็นค่าเริ่มต้น และรองรับเปิดโหมดจัดการข้อมูลผ่าน `WEB_WRITE_ENABLED`)
 
 ---
 
@@ -61,11 +68,14 @@
 | `Alt + 2` | รับซื้อเข้า (BUY) |
 | `Alt + 3` | ขายออก (SELL) |
 | `Alt + 4` | การเงิน (จ่าย/รับเงิน) |
-| `Alt + 5` | คลังสินค้า / โกดัง |
-| `Alt + 6` | รายงานกราฟ & Excel |
-| `Alt + 7` | สินค้าและบริษัท (Master Data) |
-| `Alt + 8` | ตั้งค่า & ความปลอดภัย |
-| `F2` | เปิดหน้าต่างชั่งเข้า (Weigh-In) |
+| `Alt + 5` | สีข้าว / โรงสี (Milling) |
+| `Alt + 6` | คลังสินค้า / โกดัง (Warehouse) |
+| `Alt + 7` | จัดการสินค้า (Products) |
+| `Alt + 8` | จัดการคู่ค้า / บริษัท (Companies) |
+| `Alt + 9` | รายงานกราฟ & Excel (Reports) |
+| `Alt + 0` | ตั้งค่า & ความปลอดภัย (Settings) |
+| `F2` / `Ctrl + N` | เปิดหน้าต่างชั่งเข้า (Weigh-In) |
+| `F3` / `Ctrl + K` | ค้นหา/สแกนรหัสคิวหรือเลขที่บิล |
 | `F11` | สลับโหมดเต็มหน้าจอ |
 
 ---
@@ -74,10 +84,13 @@
 
 | ส่วนประกอบ | เทคโนโลยี |
 | :--- | :--- |
-| **Desktop Framework** | Tauri v2 (`tauri`, `tauri-plugin-dialog`) |
-| **Backend** | Rust (Edition 2021), `rusqlite` (bundled SQLite + backup), `argon2`, `chrono`, `serde`, `thiserror` |
-| **Frontend** | React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4 |
+| **Desktop Framework** | Tauri v2 (`tauri`, `tauri-plugin-dialog`, Windows NSIS Installer) |
+| **Shared Core** | Rust Cargo Workspace (`crates/the-rice-core`: calculator, milling, Argon2id + RBAC, sync_rules) |
+| **Desktop Backend** | Rust (Edition 2021), `rusqlite` (bundled SQLite WAL + Online Backup), `reqwest`, Tokio Sync Worker |
+| **Cloud API Server** | Rust Axum 0.8, SQLx (PostgreSQL 16+), Tower-HTTP (CORS/Security Headers/Gzip), JWT + Refresh Rotation, Real-Time SSE |
+| **Frontend (Desktop & Web)** | React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Transport Adapter (`TauriIpc` / `HttpApi`) |
 | **UI / Charts / Docs** | `lucide-react`, `recharts`, `sweetalert2`, `pdfmake`, `xlsx`, `@fontsource/ibm-plex-sans-thai` |
+| **Deployment & CI/CD** | Multi-stage `Dockerfile` (`rust:1-slim-bookworm` + `debian:bookworm-slim`), `railway.toml`, Cloudflare Pages (`_headers`/`_redirects`), GitHub Actions CI |
 
 ---
 
@@ -85,26 +98,20 @@
 
 ```text
 the-rice/
-├── src/                        # Frontend (React + TypeScript)
-│   ├── components/             # คอมโพเนนต์กลาง (TitleBar, DataTable, Modal, WeighIn/WeighOut, PDF/QueueSlip)
-│   ├── lib/                    # Tauri API wrapper, ฟังก์ชันคำนวณ/จัดรูปแบบ, ตัวสร้าง PDF ภาษาไทย
+├── Cargo.toml                  # Root Cargo Workspace (core, server, src-tauri)
+├── Dockerfile                  # Multi-stage Rust release build สำหรับ Managed PaaS
+├── railway.toml                # คอนฟิก Deploy บน Railway (healthcheck /health)
+├── .github/workflows/ci.yml    # GitHub Actions CI (Frontend, Rust/PG, Tauri, Docker)
+├── public/                     # Static assets + _headers (CSP/Security) + _redirects
+├── src/                        # Frontend (React 19 + TypeScript — แชร์ทั้ง Desktop & Web View)
+│   ├── components/             # คอมโพเนนต์กลาง (TitleBar, SyncStatusBar, DataTable, Modal, PDF)
+│   ├── lib/                    # Transport Adapter (Tauri/HTTP), calculator, pdfmake ภาษาไทย
 │   ├── pages/                  # หน้าจอหลัก (SetupWizard, Login, Dashboard, Trade, Payments, Warehouse, Reports, MasterData, Settings)
-│   ├── types/                  # TypeScript interfaces & types (models.ts)
-│   ├── App.tsx                 # Layout หลัก, Sidebar Navigation และ Keyboard Shortcuts
-│   └── main.tsx                # Entry point ของฝั่ง Frontend
-├── src-tauri/                  # Backend (Tauri v2 + Rust)
-│   ├── src/
-│   │   ├── commands/           # Tauri IPC commands (setup, auth, master, warehouse, ticket, report, system)
-│   │   ├── db/                 # การเชื่อมต่อ SQLite, migrations, running number, audit/error logs, backup
-│   │   ├── domain/             # Business logic การคำนวณบิล (calculator.rs) และ ScaleProvider (scale.rs)
-│   │   ├── security/           # Argon2 password hashing และ RBAC guards
-│   │   ├── error.rs            # โครงสร้าง Error กลางของระบบ
-│   │   ├── state.rs            # AppState (DB connection, session, paths)
-│   │   └── lib.rs              # การตั้งค่า Tauri Builder และลงทะเบียน commands
-│   ├── Cargo.toml              # Rust dependencies
-│   └── tauri.conf.json         # ค่าคอนฟิกแอป Tauri (window, CSP, bundle)
-├── package.json                # Node dependencies และ scripts
-└── vite.config.ts              # ค่าคอนฟิก Vite
+│   └── types/                  # TypeScript interfaces & types (models.ts)
+├── crates/
+│   ├── the-rice-core/          # Shared Rust Business Logic (calculator, milling, auth/RBAC, sync_rules)
+│   └── the-rice-server/        # Cloud Sync & REST API Server (Axum + PostgreSQL + SSE + Tests)
+└── src-tauri/                  # Desktop Backend (Tauri v2 + SQLite + Outbox + Background Sync Worker)
 ```
 
 ---
@@ -134,12 +141,25 @@ the-rice/
    pnpm tauri build
    ```
 
-4. **รันชุดทดสอบฝั่ง Rust (Unit & Integration Tests)**
+4. **รัน Cloud API Server (โหมดพัฒนา / Production)**
    ```powershell
-   cargo test --manifest-path src-tauri/Cargo.toml
+   pnpm api:dev   # เปิด Embedded PostgreSQL อัตโนมัติเมื่อไม่ได้ตั้ง DATABASE_URL
+   pnpm api       # เชื่อมต่อ PostgreSQL ตามค่าใน .env
    ```
 
-5. **ตรวจสอบ TypeScript และ Build เฉพาะฝั่ง Frontend**
+5. **Build Web View (`dist-web/`) สำหรับ Static Hosting**
+   ```powershell
+   pnpm build:web
+   ```
+
+6. **รันชุดทดสอบทั้งหมด (Workspace + PostgreSQL Integration + Multi-Device Sync Simulation)**
+   ```powershell
+   pnpm test          # Unit tests ทั้ง Workspace
+   pnpm test:server   # PostgreSQL migrations, API integration และ Multi-Device Sync Simulation
+   pnpm test:all      # รันชุดทดสอบทั้งหมดในคำสั่งเดียว
+   ```
+
+7. **ตรวจสอบ TypeScript และ Build เฉพาะฝั่ง Frontend (Desktop)**
    ```powershell
    pnpm build
    ```

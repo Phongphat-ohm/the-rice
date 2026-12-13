@@ -9,7 +9,7 @@ import {
   RefreshCw,
   ScanLine,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -31,7 +31,8 @@ function methodLabel(m: string) {
 }
 
 export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
-  const canPay = hasPermission(user, "payments.pay");
+  const caps = useCapabilities();
+  const canPay = caps.canWritePayments && hasPermission(user, "payments.pay");
   const [tab, setTab] = useState<"unpaid" | "paid">("unpaid");
   const [typeFilter, setTypeFilter] = useState<"" | "buy" | "sell">("");
   const [loading, setLoading] = useState(true);

@@ -1,0 +1,26 @@
+# Build outputs & dependencies
+target/
+node_modules/
+dist/
+dist-web/
+
+# Desktop Tauri app (not needed for cloud server image)
+src-tauri/
+src/
+public/
+
+# Local secrets, databases, docs, and git metadata
+.git/
+.github/
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+docs/
+plans.html
+DNA.md
+README.md
+AGENTS.md
+.agents/

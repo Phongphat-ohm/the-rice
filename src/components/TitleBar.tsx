@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Maximize2, Minimize2, Minus, Plus, X } from "lucide-react";
+import { isTauriRuntime } from "../lib/api";
 import { swal } from "../lib/swal";
 import type { SessionUser } from "../types/models";
 import { AppLogo } from "./AppLogo";
@@ -10,7 +11,14 @@ interface Props {
   user?: SessionUser | null;
 }
 
-export function TitleBar({ millName, user }: Props) {
+export function TitleBar(props: Props) {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return <DesktopTitleBar {...props} />;
+}
+
+function DesktopTitleBar({ millName, user }: Props) {
   const [hovered, setHovered] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);

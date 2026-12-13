@@ -1,15 +1,18 @@
+#![recursion_limit = "256"]
+
 pub mod commands;
 pub mod db;
 pub mod domain;
 pub mod error;
 pub mod security;
 pub mod state;
+pub mod sync;
 
 use tauri::Manager;
 
 use crate::commands::{
-    auth_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd, system_cmd, ticket_cmd,
-    warehouse_cmd,
+    auth_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd, sync_cmd, system_cmd,
+    ticket_cmd, warehouse_cmd,
 };
 use crate::db::{ensure_daily_backup, open_connection, AppPaths};
 use crate::state::AppState;
@@ -36,7 +39,15 @@ pub fn run() {
                 }
             });
 
-            app.manage(AppState::new(conn, paths));
+            let state = AppState::new(conn, paths.clone());
+            crate::sync::worker::spawn_sync_worker(
+                app.handle().clone(),
+                paths.db_path.clone(),
+                paths.logs_dir.clone(),
+                state.sync_notify.clone(),
+                state.sync_status.clone(),
+            );
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -95,6 +106,18 @@ pub fn run() {
             system_cmd::save_export_file,
             system_cmd::open_file_in_os,
             system_cmd::reset_system,
+            sync_cmd::get_sync_config,
+            sync_cmd::get_sync_status,
+            sync_cmd::configure_online_sync,
+            sync_cmd::switch_to_offline_mode,
+            sync_cmd::trigger_sync_now,
+            sync_cmd::list_sync_conflicts,
+            sync_cmd::resolve_sync_conflict,
+            sync_cmd::resync_from_cloud,
+            sync_cmd::migration_preflight,
+            sync_cmd::migration_upload,
+            sync_cmd::migration_verify_parity,
+            sync_cmd::migration_finalize_online,
         ])
         .run(tauri::generate_context!())
         .expect("error while running The Rice application");

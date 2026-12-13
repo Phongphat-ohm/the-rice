@@ -6,9 +6,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:web": "vite --mode web --port 5173",
     "build": "tsc && vite build",
+    "build:web": "tsc && vite build --mode web",
     "preview": "vite preview",
+    "preview:web": "vite preview --outDir dist-web --port 4173",
     "tauri": "tauri",
+    "build:installer": "tauri build --bundles nsis",
     "api": "cargo run -p the-rice-server --bin the-rice-server",
     "api:dev": "cargo run -p the-rice-server --example dev_server",
     "server:dev": "cargo run -p the-rice-server --example dev_server",

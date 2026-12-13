@@ -10,18 +10,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load .env if present (OS environment variables take precedence)
     let _ = dotenvy::dotenv();
 
-    tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "the_rice_server=info,tower_http=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
+    let log_format = std::env::var("LOG_FORMAT")
+        .unwrap_or_else(|_| "pretty".to_string())
+        .to_ascii_lowercase();
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "the_rice_server=info,tower_http=info".into());
+
+    if log_format == "json" {
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(tracing_subscriber::fmt::layer().json())
+            .init();
+    } else {
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(tracing_subscriber::fmt::layer())
+            .init();
+    }
 
     let config = ServerConfig::from_env()?;
+    if config.cors_origins.is_empty() {
+        tracing::warn!(
+            "CORS_ORIGINS is empty; allowing any origin (*). Set explicit CORS_ORIGINS in production."
+        );
+    }
     tracing::info!(
         version = the_rice_server::SERVER_VERSION,
         bind_addr = %config.bind_addr,
+        log_format = %config.log_format,
+        web_write_enabled = config.web_write_enabled,
         "Starting the-rice-server"
     );
 

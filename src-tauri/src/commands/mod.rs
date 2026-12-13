@@ -4,6 +4,7 @@ pub mod milling_cmd;
 pub mod report_cmd;
 pub mod role_cmd;
 pub mod setup_cmd;
+pub mod sync_cmd;
 pub mod system_cmd;
 pub mod ticket_cmd;
 pub mod warehouse_cmd;

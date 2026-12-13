@@ -24,3 +24,6 @@ rand_core.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"

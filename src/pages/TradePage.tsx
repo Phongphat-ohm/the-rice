@@ -11,7 +11,7 @@ import {
   ScanLine,
   Truck,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { formatMoney, formatThaiDateTime, formatWeight } from "../lib/format";
 import { swal } from "../lib/swal";
@@ -38,9 +38,12 @@ interface Props {
 }
 
 export function TradePage({ transactionType, user, settings, onOpenPdf }: Props) {
+  const caps = useCapabilities();
   const isBuy = transactionType === "buy";
+  const canCreate = caps.canWeigh && hasPermission(user, `${transactionType}.create`);
+  const canVoid = caps.canWeigh && hasPermission(user, `${transactionType}.void`);
 
-  const [tab, setTab] = useState<"pending" | "history">("pending");
+  const [tab, setTab] = useState<"pending" | "history">(caps.canWeigh ? "pending" : "history");
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<WeighTicket[]>([]);
   const [history, setHistory] = useState<WeighTicket[]>([]);
@@ -62,6 +65,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
     const onKeyDown = (e: KeyboardEvent) => {
       if (showWeighIn || weighOutTicket || queueSlipTicket) return;
       if (e.key === "F2" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n")) {
+        if (!canCreate) return;
         e.preventDefault();
         setShowWeighIn(true);
       } else if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
@@ -72,7 +76,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showWeighIn, weighOutTicket, queueSlipTicket]);
+  }, [showWeighIn, weighOutTicket, queueSlipTicket, canCreate]);
 
   const loadAll = async () => {
     setLoading(true);
@@ -220,7 +224,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
               <QrCode className="h-3.5 w-3.5 text-amber-700" />
               บัตรคิว
             </button>
-            {hasPermission(user, `${transactionType}.create`) && (
+            {canCreate && (
               <button
                 onClick={() => setWeighOutTicket(t)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 shadow-2xs cursor-pointer"
@@ -229,7 +233,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
                 ชั่งออก / คิดเงิน
               </button>
             )}
-            {hasPermission(user, `${transactionType}.void`) && (
+            {canVoid && (
               <button
                 onClick={() => void handleVoid(t)}
                 className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
@@ -241,7 +245,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         ),
       },
     ],
-    [user, transactionType]
+    [canCreate, canVoid, transactionType]
   );
 
   const filteredHistory = useMemo(
@@ -340,7 +344,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
               <FileText className="h-3.5 w-3.5 text-amber-700" />
               ใบเสร็จ PDF
             </button>
-            {hasPermission(user, `${transactionType}.void`) && t.status !== "voided" && (
+            {canVoid && t.status !== "voided" && (
               <button
                 onClick={() => void handleVoid(t)}
                 className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
@@ -353,7 +357,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         ),
       },
     ],
-    [user, transactionType, onOpenPdf]
+    [canVoid, transactionType, onOpenPdf]
   );
 
   return (
@@ -385,7 +389,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             รีเฟรช
           </button>
-          {hasPermission(user, `${transactionType}.create`) && (
+          {canCreate && (
             <button
               onClick={() => setShowWeighIn(true)}
               title="รับรถเข้าชั่ง (F2 หรือ Ctrl+N)"

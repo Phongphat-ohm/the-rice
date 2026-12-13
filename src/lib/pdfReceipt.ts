@@ -1,6 +1,7 @@
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
 import type { AppSettings, PaperSize, WeighTicket } from "../types/models";
 import { formatMoney, formatThaiDateTime, formatWeight } from "./format";
+import { buildExactQrContent } from "./pdfQr";
 
 let pdfMakeReady: Promise<any> | null = null;
 
@@ -35,6 +36,22 @@ export interface SignatureOverrides {
   weigherName?: string;
   payerName?: string;
   receiverName?: string;
+}
+
+export type ReceiptPrintMode = "full" | "stamp_only";
+
+export interface ReceiptPdfOptions {
+  sigOverrides?: SignatureOverrides;
+  printMode?: ReceiptPrintMode;
+  offsetXMm?: number;
+  offsetYMm?: number;
+  showAlignmentGuides?: boolean;
+}
+
+interface MeasuredSlotPosition {
+  pageNumber: number;
+  left: number;
+  top: number;
 }
 
 function paymentMethodLabel(method: string): string {
@@ -116,6 +133,8 @@ function buildReceiptBlock(
   compact: boolean,
   contentWidth: number,
   printedAtLabel: string,
+  qrNode: Content,
+  blockIndex: number,
   sigOverrides?: SignatureOverrides,
   stampPng?: string | null
 ): Content {
@@ -136,15 +155,16 @@ function buildReceiptBlock(
   const defaultPayer =
     ticket.payment_status === "paid"
       ? (ticket.paid_by || settings.sig_payer_name || "").trim()
-      : (settings.sig_payer_name || "").trim();
+      : "";
   const defaultReceiver = (settings.sig_receiver_name || "").trim();
 
   const weigherName = (
     sigOverrides?.weigherName !== undefined ? sigOverrides.weigherName : defaultWeigher
   ).trim();
-  const payerName = (
-    sigOverrides?.payerName !== undefined ? sigOverrides.payerName : defaultPayer
-  ).trim();
+  const payerName =
+    ticket.payment_status === "paid"
+      ? (sigOverrides?.payerName !== undefined ? sigOverrides.payerName : defaultPayer).trim()
+      : "";
   const receiverName = (
     sigOverrides?.receiverName !== undefined ? sigOverrides.receiverName : defaultReceiver
   ).trim();
@@ -163,9 +183,10 @@ function buildReceiptBlock(
       ? `${formatMoney(ticket.money_deduct_value)} บาท/ตัน`
       : `${formatMoney(ticket.money_deduct_value)} บาท`;
 
-  const fs = compact ? 8.8 : 10.5;
-  const titleFs = compact ? 12 : 15.5;
-  const padY = compact ? 1.8 : 3.5;
+  const fs = compact ? 9.5 : 11.8;
+  const titleFs = compact ? 13.5 : 18;
+  const subFs = compact ? 8.4 : 10.2;
+  const padY = compact ? 2.2 : 5.5;
 
   const kvRow = (
     label: string,
@@ -180,7 +201,7 @@ function buildReceiptBlock(
       bold,
       color: color ?? "#44403c",
       fillColor,
-      margin: [4, padY, 4, padY] as [number, number, number, number],
+      margin: [5, padY, 5, padY] as [number, number, number, number],
     },
     {
       text: value,
@@ -189,13 +210,14 @@ function buildReceiptBlock(
       alignment: "right" as const,
       color: color ?? "#1c1917",
       fillColor,
-      margin: [4, padY, 4, padY] as [number, number, number, number],
+      margin: [5, padY, 5, padY] as [number, number, number, number],
     },
   ];
 
-  const qrSize = compact ? 62 : 84;
-  const stampBoxWidth = compact ? 190 : 238;
-  const stampBoxHeight = compact ? 64 : 88;
+  const stampBoxWidth = compact ? 196 : 246;
+  const stampBoxHeight = compact ? 66 : 94;
+  // Match total outer height of stampBox (cell height + 2pt top/bottom padding)
+  const qrSize = stampBoxHeight + 4;
 
   return {
     stack: [
@@ -205,13 +227,14 @@ function buildReceiptBlock(
             width: "*",
             stack: [
               { text: settings.mill_name, fontSize: titleFs, bold: true, color: "#1c1917" },
-              { text: settings.mill_address, fontSize: fs - 0.8, color: "#57534e" },
+              { text: settings.mill_address, fontSize: subFs, color: "#57534e", margin: [0, 1, 0, 0] },
               {
                 text: `โทร. ${settings.mill_phone}${
                   settings.mill_tax_id ? `  |  เลขผู้เสียภาษี ${settings.mill_tax_id}` : ""
                 }`,
-                fontSize: fs - 0.8,
+                fontSize: subFs,
                 color: "#57534e",
+                margin: [0, 1, 0, 0],
               },
             ],
           },
@@ -221,13 +244,13 @@ function buildReceiptBlock(
             stack: [
               {
                 text: `  ${badge}  `,
-                fontSize: fs - 0.8,
+                fontSize: subFs,
                 bold: true,
                 color: "#92400e",
                 background: "#fef3c7",
-                margin: [0, 0, 0, 2],
+                margin: [0, 0, 0, 3],
               },
-              { text: docTitle, fontSize: fs + 1.5, bold: true, color: "#1c1917" },
+              { text: docTitle, fontSize: fs + 2, bold: true, color: "#1c1917" },
               ...(ticket.status === "voided"
                 ? [
                     {
@@ -241,7 +264,7 @@ function buildReceiptBlock(
             ],
           },
         ],
-        margin: [0, 0, 0, 4],
+        margin: [0, 0, 0, compact ? 4 : 8],
       },
       {
         canvas: [
@@ -252,39 +275,39 @@ function buildReceiptBlock(
             x2: contentWidth,
             y2: 0,
             lineWidth: 1.5,
-            lineColor: "#1c1917",
+            lineColor: "#b45309",
           },
         ],
-        margin: [0, 0, 0, 5],
+        margin: [0, 0, 0, compact ? 5 : 10],
       },
 
       {
         table: {
-          widths: ["18%", "32%", "18%", "32%"],
+          widths: ["15%", "35%", "16%", "34%"],
           body: [
             [
-              { text: "1. เลขที่:", fontSize: fs, color: "#57534e" },
+              { text: "เลขที่:", fontSize: fs, color: "#57534e" },
               { text: ticket.ticket_no, fontSize: fs, bold: true },
-              { text: "2. ทะเบียนรถ:", fontSize: fs, color: "#57534e" },
+              { text: "ทะเบียนรถ:", fontSize: fs, color: "#57534e" },
               { text: ticket.license_plate, fontSize: fs, bold: true },
             ],
             [
-              { text: "3. บริษัท:", fontSize: fs, color: "#57534e" },
+              { text: "บริษัท:", fontSize: fs, color: "#57534e" },
               { text: companyDisplay, fontSize: fs, bold: true },
-              { text: "4. สินค้า:", fontSize: fs, color: "#57534e" },
+              { text: "สินค้า:", fontSize: fs, color: "#57534e" },
               { text: productDisplay, fontSize: fs, bold: true },
             ],
             [
-              { text: "5. เวลารถเข้า:", fontSize: fs, color: "#57534e" },
+              { text: "เวลารถเข้า:", fontSize: fs, color: "#57534e" },
               { text: formatThaiDateTime(ticket.time_in), fontSize: fs },
-              { text: "6. เวลารถออก:", fontSize: fs, color: "#57534e" },
+              { text: "เวลารถออก:", fontSize: fs, color: "#57534e" },
               { text: formatThaiDateTime(ticket.time_out), fontSize: fs },
             ],
             ...(ticket.warehouse_name_snapshot
               ? [
                   [
                     { text: "โกดัง / คลัง:", fontSize: fs, color: "#57534e" },
-                    { text: ticket.warehouse_name_snapshot, fontSize: fs, colSpan: 3 },
+                    { text: ticket.warehouse_name_snapshot, fontSize: fs, bold: true, colSpan: 3 },
                     {},
                     {},
                   ],
@@ -292,8 +315,16 @@ function buildReceiptBlock(
               : []),
           ],
         },
-        layout: "noBorders",
-        margin: [0, 0, 0, 5],
+        layout: {
+          hLineWidth: () => 0,
+          vLineWidth: () => 0,
+          paddingLeft: () => 4,
+          paddingRight: () => 4,
+          paddingTop: () => (compact ? 1.5 : 3),
+          paddingBottom: () => (compact ? 1.5 : 3),
+          fillColor: () => "#fafaf9",
+        },
+        margin: [0, 0, 0, compact ? 5 : 12],
       },
 
       {
@@ -303,19 +334,19 @@ function buildReceiptBlock(
             table: {
               widths: ["*", "auto"],
               body: [
-                kvRow("10. น้ำหนักเข้า", `${formatWeight(ticket.weight_in)} กก.`),
-                kvRow("11. น้ำหนักออก", `${formatWeight(ticket.weight_out)} กก.`),
-                kvRow("12. น้ำหนักสุทธิ", `${formatWeight(ticket.net_weight)} กก.`, true, "#f5f5f4"),
-                kvRow("7. หักน้ำหนัก", weightDeductLabel),
+                kvRow("น้ำหนักเข้า", `${formatWeight(ticket.weight_in)} กก.`),
+                kvRow("น้ำหนักออก", `${formatWeight(ticket.weight_out)} กก.`),
+                kvRow("น้ำหนักสุทธิ", `${formatWeight(ticket.net_weight)} กก.`, true, "#f5f5f4"),
+                kvRow("หักน้ำหนัก", weightDeductLabel),
                 kvRow(
-                  "13. ยอดหักน้ำหนัก",
+                  "ยอดหักน้ำหนัก",
                   `-${formatWeight(ticket.weight_deduct_amount)} กก.`,
                   false,
                   undefined,
                   "#b91c1c"
                 ),
                 kvRow(
-                  "14. น้ำหนักคงเหลือ",
+                  "น้ำหนักคงเหลือ",
                   `${formatWeight(ticket.remaining_weight)} กก.`,
                   true,
                   "#fef3c7",
@@ -336,18 +367,18 @@ function buildReceiptBlock(
             table: {
               widths: ["*", "auto"],
               body: [
-                kvRow("8. ราคา", priceLabel),
-                kvRow("15. เป็นเงิน", `${formatMoney(ticket.gross_amount)} บาท`, true),
-                kvRow("9. หักเงิน", moneyDeductLabel),
+                kvRow("ราคา", priceLabel),
+                kvRow("เป็นเงิน", `${formatMoney(ticket.gross_amount)} บาท`, true),
+                kvRow("หักเงิน", moneyDeductLabel),
                 kvRow(
-                  "16. ยอดหักเงิน",
+                  "ยอดหักเงิน",
                   `-${formatMoney(ticket.money_deduct_amount)} บาท`,
                   false,
                   undefined,
                   "#b91c1c"
                 ),
                 kvRow(
-                  "17. คงเหลือสุทธิ",
+                  "คงเหลือสุทธิ",
                   `${formatMoney(ticket.net_amount)} บาท`,
                   true,
                   "#fde68a",
@@ -364,7 +395,7 @@ function buildReceiptBlock(
             },
           },
         ],
-        margin: [0, 0, 0, compact ? 6 : 16],
+        margin: [0, 0, 0, compact ? 4 : 16],
       },
 
       {
@@ -375,22 +406,22 @@ function buildReceiptBlock(
             stack: [
               {
                 text: "ลงชื่อ ___________________________",
-                fontSize: fs - 0.3,
+                fontSize: fs - 0.5,
                 color: "#57534e",
-                margin: [0, compact ? 14 : 34, 0, 0],
+                margin: [0, compact ? 10 : 38, 0, 0],
               },
               {
                 text: weigherName
                   ? `( ${weigherName} )`
                   : "( ............................................ )",
-                fontSize: fs - 0.3,
+                fontSize: fs - 0.4,
                 bold: Boolean(weigherName),
                 color: "#1c1917",
                 margin: [0, 3, 0, 0],
               },
               {
                 text: "ผู้ชั่ง / พนักงาน",
-                fontSize: fs - 0.8,
+                fontSize: subFs,
                 color: "#57534e",
                 margin: [0, 1.5, 0, 0],
               },
@@ -401,23 +432,23 @@ function buildReceiptBlock(
             alignment: "center",
             stack: [
               {
+                id: `sign-line-${blockIndex}`,
                 text: "ลงชื่อ ___________________________",
-                fontSize: fs - 0.3,
+                fontSize: fs - 0.5,
                 color: "#57534e",
-                margin: [0, compact ? 14 : 34, 0, 0],
+                margin: [0, compact ? 10 : 38, 0, 0],
               },
               {
-                text: payerName
-                  ? `( ${payerName} )`
-                  : "( ............................................ )",
-                fontSize: fs - 0.3,
+                id: `payer-${blockIndex}`,
+                text: payerName ? `( ${payerName} )` : "\u00A0",
+                fontSize: fs - 0.4,
                 bold: Boolean(payerName),
                 color: "#1c1917",
                 margin: [0, 3, 0, 0],
               },
               {
                 text: isBuy ? "ผู้จ่ายเงิน" : "ผู้รับเงิน",
-                fontSize: fs - 0.8,
+                fontSize: subFs,
                 color: "#57534e",
                 margin: [0, 1.5, 0, 0],
               },
@@ -429,29 +460,29 @@ function buildReceiptBlock(
             stack: [
               {
                 text: "ลงชื่อ ___________________________",
-                fontSize: fs - 0.3,
+                fontSize: fs - 0.5,
                 color: "#57534e",
-                margin: [0, compact ? 14 : 34, 0, 0],
+                margin: [0, compact ? 10 : 38, 0, 0],
               },
               {
                 text: receiverName
                   ? `( ${receiverName} )`
                   : "( ............................................ )",
-                fontSize: fs - 0.3,
+                fontSize: fs - 0.4,
                 bold: Boolean(receiverName),
                 color: "#1c1917",
                 margin: [0, 3, 0, 0],
               },
               {
                 text: isBuy ? "ผู้รับเงิน / คนขับรถ" : "ผู้รับสินค้า / คนขับรถ",
-                fontSize: fs - 0.8,
+                fontSize: subFs,
                 color: "#57534e",
                 margin: [0, 1.5, 0, 0],
               },
             ],
           },
         ],
-        margin: [0, 0, 0, compact ? 8 : 16],
+        margin: [0, 0, 0, compact ? 6 : 18],
       },
 
       {
@@ -461,13 +492,11 @@ function buildReceiptBlock(
             columns: [
               {
                 width: qrSize + 4,
-                qr: ticket.ticket_no,
-                fit: qrSize,
-                eccLevel: "M",
+                stack: [qrNode],
               },
               {
                 width: "*",
-                margin: [8, compact ? 10 : 18, 0, 0],
+                margin: [10, compact ? 18 : 30, 0, 0],
                 stack: [
                   {
                     text: `รหัสใบเสร็จ: ${ticket.ticket_no}`,
@@ -477,7 +506,7 @@ function buildReceiptBlock(
                   },
                   {
                     text: "สแกน QR Code ที่หน้าการเงินเพื่อตรวจสอบและจ่าย/รับเงิน",
-                    fontSize: fs - 1.3,
+                    fontSize: subFs,
                     color: "#57534e",
                     margin: [0, 2, 0, 0],
                   },
@@ -492,14 +521,16 @@ function buildReceiptBlock(
               heights: [stampBoxHeight],
               body: [
                 [
-                  stampPng
+                  (stampPng
                     ? {
+                        id: `stamp-${blockIndex}`,
                         image: stampPng,
                         fit: [stampBoxWidth - 8, stampBoxHeight - 4],
                         alignment: "center",
                         margin: [0, 0, 0, 0],
                       }
                     : {
+                        id: `stamp-${blockIndex}`,
                         stack: [
                           {
                             text: "ช่องประทับตราการเงิน",
@@ -516,7 +547,7 @@ function buildReceiptBlock(
                             alignment: "center",
                           },
                         ],
-                      },
+                      }) as any,
                 ],
               ],
             },
@@ -534,7 +565,7 @@ function buildReceiptBlock(
             },
           },
         ],
-        margin: [0, 0, 0, compact ? 5 : 12],
+        margin: [0, 0, 0, compact ? 4 : 12],
       },
 
       {
@@ -556,13 +587,13 @@ function buildReceiptBlock(
           {
             width: "*",
             text: "เอกสารนี้ออกโดยระบบออกเอกสารอัตโนมัติ (The Rice Mill System)",
-            fontSize: compact ? 7.2 : 8.5,
+            fontSize: compact ? 7.6 : 9.2,
             color: "#78716c",
           },
           {
             width: "auto",
             text: `พิมพ์เมื่อ: ${printedAtLabel}`,
-            fontSize: compact ? 7.2 : 8.5,
+            fontSize: compact ? 7.6 : 9.2,
             color: "#78716c",
             alignment: "right",
           },
@@ -572,26 +603,103 @@ function buildReceiptBlock(
   };
 }
 
+function createPdfBuffer(pdfMake: any, docDefinition: TDocumentDefinitions): Promise<Uint8Array> {
+  const pdfDoc = pdfMake.createPdf(docDefinition);
+
+  // Support both pdfmake v0.3 Promise API and v0.2 callback API
+  if (typeof pdfDoc.getBuffer === "function") {
+    const maybePromise = pdfDoc.getBuffer();
+    if (maybePromise && typeof maybePromise.then === "function") {
+      return Promise.resolve(maybePromise).then((buf: Uint8Array) => new Uint8Array(buf));
+    }
+    return new Promise<Uint8Array>((resolve) => {
+      pdfDoc.getBuffer((buf: Uint8Array) => resolve(new Uint8Array(buf)));
+    });
+  }
+
+  return Promise.resolve(pdfDoc.getBlob()).then((blob: Blob) =>
+    blob.arrayBuffer().then((arr: ArrayBuffer) => new Uint8Array(arr))
+  );
+}
+
+function buildCornerGuides(
+  pageWidth: number,
+  pageHeight: number,
+  margins: [number, number, number, number]
+): Content[] {
+  const [ml, mt, mr, mb] = margins;
+  const x0 = ml;
+  const y0 = mt;
+  const x1 = pageWidth - mr;
+  const y1 = pageHeight - mb;
+  const arm = 12;
+
+  return [
+    {
+      absolutePosition: { x: 0, y: 0 },
+      canvas: [
+        { type: "line", x1: x0, y1: y0, x2: x0 + arm, y2: y0, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x0, y1: y0, x2: x0, y2: y0 + arm, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x1 - arm, y1: y0, x2: x1, y2: y0, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x1, y1: y0, x2: x1, y2: y0 + arm, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x0, y1: y1, x2: x0 + arm, y2: y1, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x0, y1: y1 - arm, x2: x0, y2: y1, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x1 - arm, y1: y1, x2: x1, y2: y1, lineWidth: 0.75, lineColor: "#a8a29e" },
+        { type: "line", x1: x1, y1: y1 - arm, x2: x1, y2: y1, lineWidth: 0.75, lineColor: "#a8a29e" },
+      ],
+    },
+  ];
+}
+
 export async function generateReceiptPdfBytes(
   ticket: WeighTicket,
   settings: AppSettings,
   paperSize: PaperSize,
-  sigOverrides?: SignatureOverrides
+  optionsOrOverrides?: SignatureOverrides | ReceiptPdfOptions
 ): Promise<Uint8Array> {
+  const options: ReceiptPdfOptions =
+    optionsOrOverrides &&
+    ("sigOverrides" in optionsOrOverrides ||
+      "printMode" in optionsOrOverrides ||
+      "offsetXMm" in optionsOrOverrides ||
+      "offsetYMm" in optionsOrOverrides ||
+      "showAlignmentGuides" in optionsOrOverrides)
+      ? optionsOrOverrides
+      : { sigOverrides: optionsOrOverrides as SignatureOverrides | undefined };
+
+  const sigOverrides = options.sigOverrides;
+  const printMode: ReceiptPrintMode = options.printMode ?? "full";
+  const offsetXPt = (options.offsetXMm ?? 0) * 2.83465;
+  const offsetYPt = (options.offsetYMm ?? 0) * 2.83465;
+  const showAlignmentGuides = Boolean(options.showAlignmentGuides);
+
   const pdfMake = await getPdfMake();
   const stampPng = createRubberStampPng(ticket);
   const printedAtLabel = formatThaiDateTime(new Date().toISOString());
 
   const isA5 = paperSize === "a5_landscape";
   const isDuplicate = paperSize === "a4_half_duplicate";
+  const isCompact = isA5 || isDuplicate;
+  const stampBoxWidth = isCompact ? 196 : 246;
+  const stampBoxHeight = isCompact ? 66 : 94;
+  const fs = isCompact ? 9.5 : 11.8;
+  const qrSize = stampBoxHeight + 4;
+  const createQrNode = () =>
+    buildExactQrContent({
+      value: ticket.ticket_no,
+      size: qrSize,
+      eccLevel: "M",
+    });
 
   // Printable width = 595.28 pt minus horizontal margins.
   const pageMargins: [number, number, number, number] = isA5
-    ? [22, 16, 22, 14]
+    ? [20, 13, 20, 11]
     : isDuplicate
-    ? [26, 16, 26, 14]
+    ? [24, 14, 24, 12]
     : [30, 26, 30, 24];
-  const contentWidth = isA5 ? 551 : isDuplicate ? 543 : 535;
+  const contentWidth = isA5 ? 555 : isDuplicate ? 547 : 535;
+  const pageWidth = 595.28;
+  const pageHeight = isA5 ? 419.53 : 841.89;
 
   const content: Content[] = isDuplicate
     ? [
@@ -602,15 +710,18 @@ export async function generateReceiptPdfBytes(
           true,
           contentWidth,
           printedAtLabel,
+          await createQrNode(),
+          0,
           sigOverrides,
           stampPng
         ),
         {
+          id: "cut-line-0",
           text: "- - - - - - - - - - - - - - - - - - - - - - - - ตัดตามรอยปะ - - - - - - - - - - - - - - - - - - - - - - - -",
           alignment: "center",
           fontSize: 7.5,
           color: "#a8a29e",
-          margin: [0, 10, 0, 10],
+          margin: [0, 7, 0, 7],
         },
         buildReceiptBlock(
           ticket,
@@ -619,6 +730,8 @@ export async function generateReceiptPdfBytes(
           true,
           contentWidth,
           printedAtLabel,
+          await createQrNode(),
+          1,
           sigOverrides,
           stampPng
         ),
@@ -631,10 +744,14 @@ export async function generateReceiptPdfBytes(
           isA5,
           contentWidth,
           printedAtLabel,
+          await createQrNode(),
+          0,
           sigOverrides,
           stampPng
         ),
       ];
+
+  const slotPositions: Record<string, MeasuredSlotPosition> = {};
 
   const docDefinition: TDocumentDefinitions = {
     pageSize: isA5 ? "A5" : "A4",
@@ -650,22 +767,177 @@ export async function generateReceiptPdfBytes(
         ? { text: "ยกเลิก / VOID", color: "#dc2626", opacity: 0.16, bold: true }
         : undefined,
     content,
+    ...(printMode === "stamp_only"
+      ? {
+          pageBreakBefore: (currentNode: any) => {
+            if (currentNode?.id && currentNode?.startPosition) {
+              slotPositions[currentNode.id] = {
+                pageNumber: currentNode.startPosition.pageNumber ?? 1,
+                left: currentNode.startPosition.left,
+                top: currentNode.startPosition.top,
+              };
+            }
+            return false;
+          },
+        }
+      : {}),
   };
 
-  const pdfDoc = pdfMake.createPdf(docDefinition);
-
-  // Support both pdfmake v0.3 Promise API and v0.2 callback API
-  if (typeof pdfDoc.getBuffer === "function") {
-    const maybePromise = pdfDoc.getBuffer();
-    if (maybePromise && typeof maybePromise.then === "function") {
-      const buf = await maybePromise;
-      return new Uint8Array(buf);
-    }
-    return await new Promise<Uint8Array>((resolve) => {
-      pdfDoc.getBuffer((buf: Uint8Array) => resolve(new Uint8Array(buf)));
-    });
+  if (printMode === "full") {
+    return createPdfBuffer(pdfMake, docDefinition);
   }
 
-  const blob: Blob = await pdfDoc.getBlob();
-  return new Uint8Array(await blob.arrayBuffer());
+  // Pass 1: Run exact full layout solely to capture exact coordinates of payer & stamp slots.
+  await createPdfBuffer(pdfMake, docDefinition);
+
+  const defaultPayer =
+    ticket.payment_status === "paid"
+      ? (ticket.paid_by || settings.sig_payer_name || "").trim()
+      : "";
+  const payerName =
+    ticket.payment_status === "paid"
+      ? (sigOverrides?.payerName !== undefined ? sigOverrides.payerName : defaultPayer).trim()
+      : "";
+  const payerColWidth = contentWidth * 0.33;
+  const blockCount = isDuplicate ? 2 : 1;
+
+  const zeroLayout = {
+    paddingLeft: () => 0,
+    paddingRight: () => 0,
+    paddingTop: () => 0,
+    paddingBottom: () => 0,
+    hLineWidth: () => 0,
+    vLineWidth: () => 0,
+  };
+
+  const stampCellLayout = showAlignmentGuides
+    ? {
+        paddingLeft: () => 2,
+        paddingRight: () => 2,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+        hLineWidth: () => 0.75,
+        vLineWidth: () => 0.75,
+        hLineColor: () => "#a8a29e",
+        vLineColor: () => "#a8a29e",
+        hLineStyle: () => ({ dash: { length: 4, space: 2.5 } }),
+        vLineStyle: () => ({ dash: { length: 4, space: 2.5 } }),
+      }
+    : {
+        paddingLeft: () => 2,
+        paddingRight: () => 2,
+        paddingTop: () => 2,
+        paddingBottom: () => 2,
+        hLineWidth: () => 0,
+        vLineWidth: () => 0,
+      };
+
+  const overlayContent: Content[] = [];
+
+  if (showAlignmentGuides) {
+    overlayContent.push(...buildCornerGuides(pageWidth, pageHeight, pageMargins));
+    const cutPos = slotPositions["cut-line-0"];
+    if (isDuplicate && cutPos) {
+      overlayContent.push({
+        absolutePosition: { x: cutPos.left + offsetXPt, y: cutPos.top + 4 + offsetYPt },
+        canvas: [
+          {
+            type: "line",
+            x1: 0,
+            y1: 0,
+            x2: contentWidth,
+            y2: 0,
+            lineWidth: 0.6,
+            lineColor: "#a8a29e",
+            dash: { length: 4, space: 4 },
+          },
+        ],
+      });
+    }
+  }
+
+  for (let i = 0; i < blockCount; i++) {
+    const signLinePos = slotPositions[`sign-line-${i}`];
+    const payerPos = slotPositions[`payer-${i}`];
+    const stampPos = slotPositions[`stamp-${i}`];
+
+    if (showAlignmentGuides && signLinePos) {
+      overlayContent.push({
+        absolutePosition: { x: signLinePos.left + offsetXPt, y: signLinePos.top + offsetYPt },
+        table: {
+          widths: [payerColWidth],
+          body: [
+            [
+              {
+                text: "ลงชื่อ ___________________________",
+                fontSize: fs - 0.5,
+                color: "#a8a29e",
+                alignment: "center",
+              },
+            ],
+          ],
+        },
+        layout: zeroLayout,
+      });
+    }
+
+    if (payerPos && payerName) {
+      overlayContent.push({
+        absolutePosition: { x: payerPos.left + offsetXPt, y: payerPos.top + offsetYPt },
+        table: {
+          widths: [payerColWidth],
+          body: [
+            [
+              {
+                text: `( ${payerName} )`,
+                fontSize: fs - 0.4,
+                bold: true,
+                color: "#1c1917",
+                alignment: "center",
+              },
+            ],
+          ],
+        },
+        layout: zeroLayout,
+      });
+    }
+
+    if (stampPos && stampPng) {
+      overlayContent.push({
+        absolutePosition: {
+          x: stampPos.left - 2 + offsetXPt,
+          y: stampPos.top - 2 + offsetYPt,
+        },
+        table: {
+          widths: [stampBoxWidth - 4],
+          heights: [stampBoxHeight],
+          body: [
+            [
+              {
+                image: stampPng,
+                fit: [stampBoxWidth - 8, stampBoxHeight - 4],
+                alignment: "center",
+                margin: [0, 0, 0, 0],
+              },
+            ],
+          ],
+        },
+        layout: stampCellLayout,
+      });
+    }
+  }
+
+  const overlayDocDef: TDocumentDefinitions = {
+    pageSize: isA5 ? "A5" : "A4",
+    pageOrientation: isA5 ? "landscape" : "portrait",
+    pageMargins: [0, 0, 0, 0],
+    defaultStyle: {
+      font: "ThaiFont",
+      fontSize: 10,
+      color: "#1c1917",
+    },
+    content: overlayContent,
+  };
+
+  return createPdfBuffer(pdfMake, overlayDocDef);
 }

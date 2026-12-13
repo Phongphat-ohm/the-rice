@@ -608,6 +608,85 @@ async fn phase3_full_api_sync_sse_and_rbac_integration() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // -----------------------------------------------------------------------
+    // 7. Phase 5: Idempotent Bulk Migration Import & Parity Verification
+    // -----------------------------------------------------------------------
+    let mig_wh_id = Uuid::now_v7();
+    let mig_mv_id = Uuid::now_v7();
+    let mig_chunk = json!({
+        "device_id": "dev-1",
+        "entity_table": "warehouses",
+        "rows": [{
+            "uuid": mig_wh_id,
+            "payload": { "code": "WH-MIG", "name": "โกดังย้ายข้อมูล", "capacity_tons": 300.0 }
+        }]
+    });
+    let (status, mig1) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/migration/import",
+        Some(&access_token),
+        Some(mig_chunk.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "mig1: {mig1}");
+    assert_eq!(mig1["applied"], 1);
+    assert_eq!(mig1["skipped"], 0);
+
+    // Re-send exact same chunk (network retry) -> 0 applied, 1 skipped (no duplicates!)
+    let (status, mig1_retry) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/migration/import",
+        Some(&access_token),
+        Some(mig_chunk),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "mig1_retry: {mig1_retry}");
+    assert_eq!(mig1_retry["applied"], 0);
+    assert_eq!(mig1_retry["skipped"], 1);
+
+    let (status, mig_mv) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/migration/import",
+        Some(&access_token),
+        Some(json!({
+            "device_id": "dev-1",
+            "entity_table": "stock_movements",
+            "rows": [{
+                "uuid": mig_mv_id,
+                "payload": {
+                    "warehouse_id": mig_wh_id,
+                    "warehouse_name_snapshot": "โกดังย้ายข้อมูล",
+                    "product_name_snapshot": "ข้าวเปลือกหอมมะลิ",
+                    "movement_type": "in",
+                    "quantity_kg": 4500.0,
+                    "reference_no": "MIG-001",
+                    "created_by": "admin"
+                }
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "mig_mv: {mig_mv}");
+    assert_eq!(mig_mv["applied"], 1);
+
+    // Parity endpoint reflects exact totals across all warehouses
+    let (status, parity) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/migration/parity",
+        Some(&access_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "parity: {parity}");
+    assert_eq!(parity["counts"]["warehouses"], 2);
+    assert_eq!(parity["counts"]["stock_movements"], 2);
+    assert_eq!(parity["buy_count"], 2);
+    assert_eq!(parity["buy_net_amount"], 225000.0);
+
     if let Some(pg) = embedded {
         let _ = pg.stop().await;
     }

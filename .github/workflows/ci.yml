@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  frontend:
+    name: Frontend Build (Desktop + Web View)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Desktop bundle
+        run: pnpm build
+
+      - name: Build Web View bundle (dist-web)
+        run: pnpm build:web
+
+      - name: Verify Web View security headers & SPA redirect
+        run: |
+          test -f dist-web/index.html
+          test -f dist-web/_headers
+          test -f dist-web/_redirects
+
+  rust-core-and-server:
+    name: Rust Core & Cloud Server (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run the-rice-core unit tests
+        run: cargo test -p the-rice-core
+
+      - name: Run the-rice-server unit tests
+        run: cargo test -p the-rice-server --lib
+
+      - name: Create isolated test databases
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE therice_migrations;"
+          psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE therice_api;"
+          psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE therice_sim;"
+
+      - name: Run PostgreSQL migration tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/therice_migrations?sslmode=disable
+        run: cargo test -p the-rice-server --test pg_migrations -- --include-ignored --nocapture
+
+      - name: Run API integration tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/therice_api?sslmode=disable
+        run: cargo test -p the-rice-server --test api_integration -- --include-ignored --nocapture
+
+      - name: Run Multi-Device Offline Sync Simulation
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/therice_sim?sslmode=disable
+        run: cargo test -p the-rice-server --test sync_simulation -- --include-ignored --nocapture
+
+  tauri-backend:
+    name: Tauri Desktop Backend Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run src-tauri unit & SQLite tests
+        run: cargo test -p the-rice
+
+  docker-build:
+    name: Docker Image Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the-rice-server Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          tags: the-rice-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

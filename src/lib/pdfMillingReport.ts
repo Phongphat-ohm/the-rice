@@ -108,87 +108,89 @@ export async function generateMillingReportPdfBytes(
         {
           width: "*",
           stack: [
-            { text: settings.mill_name || "โรงสีข้าว", fontSize: 16, bold: true, color: "#1c1917" },
-            ...(settings.mill_address ? [{ text: settings.mill_address, fontSize: 9, color: "#57534e" }] : []),
-            ...(settings.mill_phone ? [{ text: `โทร: ${settings.mill_phone}`, fontSize: 9, color: "#57534e" }] : []),
+            { text: settings.mill_name || "โรงสีข้าว", fontSize: 18, bold: true, color: "#1c1917" },
+            ...(settings.mill_address ? [{ text: settings.mill_address, fontSize: 10.2, color: "#57534e", margin: [0, 1, 0, 0] as [number, number, number, number] }] : []),
+            ...(settings.mill_phone ? [{ text: `โทร: ${settings.mill_phone}`, fontSize: 10.2, color: "#57534e", margin: [0, 1, 0, 0] as [number, number, number, number] }] : []),
           ],
         },
         {
           width: "auto",
           alignment: "right",
           stack: [
-            { text: "ใบสรุปรอบการสีข้าว", fontSize: 15, bold: true, color: "#b45309" },
-            { text: `เลขที่รอบสี: ${batch.batch_no}`, fontSize: 10, bold: true },
-            { text: `สถานะ: ${millingStatusLabel(batch.status)}`, fontSize: 9, color: "#57534e" },
+            { text: "ใบสรุปรอบการสีข้าว", fontSize: 17, bold: true, color: "#b45309" },
+            { text: `เลขที่รอบสี: ${batch.batch_no}`, fontSize: 11.5, bold: true, margin: [0, 2, 0, 0] },
+            { text: `สถานะ: ${millingStatusLabel(batch.status)}`, fontSize: 10.2, color: "#57534e" },
           ],
         },
       ],
       margin: [0, 0, 0, 12],
     },
     {
-      canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: "#d6d3d1" }],
-      margin: [0, 0, 0, 10],
-    },
-    {
-      columns: [
-        {
-          width: "50%",
-          stack: [
-            { text: `เวลาเริ่มสี: ${formatThaiDateTime(batch.started_at)}`, fontSize: 9.5 },
-            {
-              text: `เวลาสีเสร็จ: ${batch.completed_at ? formatThaiDateTime(batch.completed_at) : "-"}`,
-              fontSize: 9.5,
-              margin: [0, 2, 0, 0],
-            },
-          ],
-        },
-        {
-          width: "50%",
-          stack: [
-            { text: `ผู้บันทึก: ${batch.created_by}`, fontSize: 9.5 },
-            {
-              text: `หมายเหตุ: ${batch.remarks || "-"}`,
-              fontSize: 9.5,
-              margin: [0, 2, 0, 0],
-            },
-          ],
-        },
-      ],
+      canvas: [{ type: "line", x1: 0, y1: 0, x2: 531, y2: 0, lineWidth: 1.5, lineColor: "#b45309" }],
       margin: [0, 0, 0, 12],
     },
-    { text: "1. รายการข้าวเปลือกที่เบิกเข้าสี", fontSize: 11, bold: true, margin: [0, 0, 0, 4] },
+    {
+      table: {
+        widths: ["15%", "35%", "14%", "36%"],
+        body: [
+          [
+            { text: "เวลาเริ่มสี:", fontSize: 10.5, color: "#57534e" },
+            { text: formatThaiDateTime(batch.started_at), fontSize: 10.5, bold: true },
+            { text: "ผู้บันทึก:", fontSize: 10.5, color: "#57534e" },
+            { text: batch.created_by, fontSize: 10.5, bold: true },
+          ],
+          [
+            { text: "เวลาสีเสร็จ:", fontSize: 10.5, color: "#57534e" },
+            { text: batch.completed_at ? formatThaiDateTime(batch.completed_at) : "-", fontSize: 10.5, bold: true },
+            { text: "หมายเหตุ:", fontSize: 10.5, color: "#57534e" },
+            { text: batch.remarks || "-", fontSize: 10.5 },
+          ],
+        ],
+      },
+      layout: {
+        hLineWidth: () => 0,
+        vLineWidth: () => 0,
+        paddingLeft: () => 6,
+        paddingRight: () => 6,
+        paddingTop: () => 4,
+        paddingBottom: () => 4,
+        fillColor: () => "#fafaf9",
+      },
+      margin: [0, 0, 0, 14],
+    },
+    { text: "รายการข้าวเปลือกที่เบิกเข้าสี", fontSize: 12.5, bold: true, color: "#1c1917", margin: [0, 0, 0, 6] },
     {
       table: {
         headerRows: 1,
-        widths: [26, "*", 130, 95],
+        widths: [28, "*", 135, 105],
         body: inputBody,
+      },
+      layout: {
+        hLineColor: () => "#d6d3d1",
+        vLineColor: () => "#e7e5e4",
+        paddingLeft: () => 7,
+        paddingRight: () => 7,
+        paddingTop: () => 5.5,
+        paddingBottom: () => 5.5,
+      },
+      margin: [0, 0, 0, 14],
+    },
+    { text: "รายการผลผลิตที่ได้หลังสี (รับเข้าคลัง)", fontSize: 12.5, bold: true, color: "#1c1917", margin: [0, 0, 0, 6] },
+    {
+      table: {
+        headerRows: 1,
+        widths: [26, "*", 72, 110, 82, 60],
+        body: outputBody,
       },
       layout: {
         hLineColor: () => "#d6d3d1",
         vLineColor: () => "#e7e5e4",
         paddingLeft: () => 6,
         paddingRight: () => 6,
-        paddingTop: () => 4,
-        paddingBottom: () => 4,
+        paddingTop: () => 5.5,
+        paddingBottom: () => 5.5,
       },
-      margin: [0, 0, 0, 12],
-    },
-    { text: "2. รายการผลผลิตที่ได้หลังสี (รับเข้าคลัง)", fontSize: 11, bold: true, margin: [0, 0, 0, 4] },
-    {
-      table: {
-        headerRows: 1,
-        widths: [24, "*", 68, 105, 76, 56],
-        body: outputBody,
-      },
-      layout: {
-        hLineColor: () => "#d6d3d1",
-        vLineColor: () => "#e7e5e4",
-        paddingLeft: () => 5,
-        paddingRight: () => 5,
-        paddingTop: () => 4,
-        paddingBottom: () => 4,
-      },
-      margin: [0, 0, 0, 14],
+      margin: [0, 0, 0, 16],
     },
     {
       table: {
@@ -197,38 +199,38 @@ export async function generateMillingReportPdfBytes(
           [
             {
               stack: [
-                { text: "ข้าวเปลือกเข้าสี", fontSize: 8.5, color: "#57534e" },
-                { text: `${formatWeight(batch.total_input_kg)} กก.`, fontSize: 12, bold: true },
+                { text: "ข้าวเปลือกเข้าสี", fontSize: 9.5, color: "#57534e" },
+                { text: `${formatWeight(batch.total_input_kg)} กก.`, fontSize: 13.5, bold: true, margin: [0, 2, 0, 0] },
               ],
               fillColor: "#fafaf9",
-              margin: [4, 4, 4, 4],
+              margin: [6, 6, 6, 6],
             },
             {
               stack: [
-                { text: "ผลผลิตรวม", fontSize: 8.5, color: "#57534e" },
-                { text: `${formatWeight(batch.total_output_kg)} กก.`, fontSize: 12, bold: true, color: "#047857" },
-                { text: `Yield ${batch.yield_percent.toFixed(2)}%`, fontSize: 8.5, color: "#047857" },
+                { text: "ผลผลิตรวม", fontSize: 9.5, color: "#57534e" },
+                { text: `${formatWeight(batch.total_output_kg)} กก.`, fontSize: 13.5, bold: true, color: "#047857", margin: [0, 2, 0, 0] },
+                { text: `Yield ${batch.yield_percent.toFixed(2)}%`, fontSize: 9.5, color: "#047857" },
               ],
               fillColor: "#ecfdf5",
-              margin: [4, 4, 4, 4],
+              margin: [6, 6, 6, 6],
             },
             {
               stack: [
-                { text: "อัตราข้าวสาร", fontSize: 8.5, color: "#57534e" },
-                { text: `${formatWeight(batch.milled_rice_kg)} กก.`, fontSize: 12, bold: true, color: "#b45309" },
-                { text: `${batch.milled_rice_percent.toFixed(2)}%`, fontSize: 8.5, color: "#b45309" },
+                { text: "อัตราข้าวสาร", fontSize: 9.5, color: "#57534e" },
+                { text: `${formatWeight(batch.milled_rice_kg)} กก.`, fontSize: 13.5, bold: true, color: "#b45309", margin: [0, 2, 0, 0] },
+                { text: `${batch.milled_rice_percent.toFixed(2)}%`, fontSize: 9.5, color: "#b45309" },
               ],
               fillColor: "#fffbeb",
-              margin: [4, 4, 4, 4],
+              margin: [6, 6, 6, 6],
             },
             {
               stack: [
-                { text: "น้ำหนักหาย (Loss)", fontSize: 8.5, color: "#57534e" },
-                { text: `${formatWeight(batch.loss_kg)} กก.`, fontSize: 12, bold: true, color: "#be123c" },
-                { text: `${batch.loss_percent.toFixed(2)}%`, fontSize: 8.5, color: "#be123c" },
+                { text: "น้ำหนักหาย (Loss)", fontSize: 9.5, color: "#57534e" },
+                { text: `${formatWeight(batch.loss_kg)} กก.`, fontSize: 13.5, bold: true, color: "#be123c", margin: [0, 2, 0, 0] },
+                { text: `${batch.loss_percent.toFixed(2)}%`, fontSize: 9.5, color: "#be123c" },
               ],
               fillColor: "#fff1f2",
-              margin: [4, 4, 4, 4],
+              margin: [6, 6, 6, 6],
             },
           ],
         ],
@@ -237,7 +239,7 @@ export async function generateMillingReportPdfBytes(
         hLineColor: () => "#d6d3d1",
         vLineColor: () => "#d6d3d1",
       },
-      margin: [0, 0, 0, 24],
+      margin: [0, 0, 0, 28],
     },
     ...((batch.revisions ?? []).length > 0
       ? [
@@ -246,18 +248,18 @@ export async function generateMillingReportPdfBytes(
               {
                 text: `หมายเหตุ: เอกสารนี้มีการแก้ไขแล้ว ${(batch.revisions ?? []).length} ครั้ง`,
                 bold: true,
-                fontSize: 9.5,
+                fontSize: 10.5,
                 color: "#92400e",
-                margin: [0, 0, 0, 3] as [number, number, number, number],
+                margin: [0, 0, 0, 4] as [number, number, number, number],
               },
               ...(batch.revisions ?? []).slice(0, 3).map((rev) => ({
                 text: `• ครั้งที่ ${rev.revision_no} (${formatThaiDateTime(rev.edited_at)} โดย ${rev.edited_by}): ${rev.reason} [${rev.summary_note}]`,
-                fontSize: 8.5,
+                fontSize: 9.5,
                 color: "#57534e",
                 margin: [6, 0, 0, 2] as [number, number, number, number],
               })),
             ],
-            margin: [0, 0, 0, 14] as [number, number, number, number],
+            margin: [0, 0, 0, 16] as [number, number, number, number],
           },
         ]
       : []),
@@ -267,8 +269,8 @@ export async function generateMillingReportPdfBytes(
             text: `ยกเลิกรายการโดย ${batch.voided_by ?? "-"} เมื่อ ${formatThaiDateTime(batch.voided_at)} เหตุผล: ${batch.void_reason ?? "-"}`,
             color: "#b91c1c",
             bold: true,
-            fontSize: 9.5,
-            margin: [0, 0, 0, 16] as [number, number, number, number],
+            fontSize: 10.5,
+            margin: [0, 0, 0, 18] as [number, number, number, number],
           },
         ]
       : []),
@@ -278,16 +280,16 @@ export async function generateMillingReportPdfBytes(
           width: "50%",
           alignment: "center",
           stack: [
-            { text: "....................................................", margin: [0, 12, 0, 4] },
-            { text: "( ผู้ควบคุมการสีข้าว )", fontSize: 9, color: "#57534e" },
+            { text: "ลงชื่อ ________________________________________", margin: [0, 16, 0, 5], color: "#57534e" },
+            { text: "( ผู้ควบคุมการสีข้าว )", fontSize: 10.2, color: "#44403c" },
           ],
         },
         {
           width: "50%",
           alignment: "center",
           stack: [
-            { text: "....................................................", margin: [0, 12, 0, 4] },
-            { text: "( ผู้ตรวจรับเข้าคลังสินค้า )", fontSize: 9, color: "#57534e" },
+            { text: "ลงชื่อ ________________________________________", margin: [0, 16, 0, 5], color: "#57534e" },
+            { text: "( ผู้ตรวจรับเข้าคลังสินค้า )", fontSize: 10.2, color: "#44403c" },
           ],
         },
       ],
@@ -297,10 +299,10 @@ export async function generateMillingReportPdfBytes(
   const docDefinition: TDocumentDefinitions = {
     pageSize: "A4",
     pageOrientation: "portrait",
-    pageMargins: [40, 36, 40, 36],
+    pageMargins: [32, 30, 32, 30],
     defaultStyle: {
       font: "ThaiFont",
-      fontSize: 10,
+      fontSize: 10.8,
       color: "#1c1917",
     },
     watermark:

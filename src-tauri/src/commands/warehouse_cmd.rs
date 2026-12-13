@@ -2,7 +2,7 @@ use chrono::Local;
 use rusqlite::{params, Connection};
 use tauri::State;
 
-use crate::db::{with_transaction, write_audit_log};
+use crate::db::{outbox, with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
 use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
@@ -45,6 +45,8 @@ pub fn record_stock_movement(
             now
         ],
     )?;
+    let mv_id = conn.last_insert_rowid();
+    outbox::enqueue_stock_movement(conn, mv_id)?;
     Ok(())
 }
 
@@ -121,7 +123,7 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
 
     let now = Local::now().to_rfc3339();
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_WAREHOUSE", &user.username, |tx| {
+    let wh = with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_WAREHOUSE", &user.username, |tx| {
         let id = if let Some(existing_id) = req.id {
             tx.execute(
                 "UPDATE warehouses SET code = ?1, name = ?2, location = ?3, capacity_tons = ?4, is_active = ?5 WHERE id = ?6",
@@ -161,6 +163,9 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
             new_id
         };
 
+        let op = if req.id.is_some() { "update" } else { "insert" };
+        outbox::enqueue_warehouse(tx, id, op)?;
+
         let wh = tx.query_row(
             "SELECT id, code, name, location, capacity_tons, is_active, created_at FROM warehouses WHERE id = ?1",
             params![id],
@@ -177,7 +182,9 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
             },
         )?;
         Ok(wh)
-    })
+    })?;
+    state.notify_sync();
+    Ok(wh)
 }
 
 fn resolve_product_for_movement(
@@ -380,7 +387,9 @@ pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResul
             Some(format!("{} {} kg ({})", req.product_name, req.quantity_kg, req.note)),
         )?;
         Ok(())
-    })
+    })?;
+    state.notify_sync();
+    Ok(())
 }
 
 #[tauri::command]
@@ -450,7 +459,9 @@ pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppR
             Some(format!("{} {} kg: {} -> {}", req.product_name, req.quantity_kg, from_name, to_name)),
         )?;
         Ok(())
-    })
+    })?;
+    state.notify_sync();
+    Ok(())
 }
 
 #[cfg(test)]

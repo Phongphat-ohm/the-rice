@@ -1,6 +1,7 @@
 import type { TDocumentDefinitions } from "pdfmake/interfaces";
 import type { AppSettings, QueueSlipWidth, WeighTicket } from "../types/models";
 import { formatThaiDateTime, formatWeight } from "./format";
+import { buildExactQrContent } from "./pdfQr";
 
 let pdfMakeReady: Promise<any> | null = null;
 
@@ -41,13 +42,20 @@ export async function generateQueueSlipPdfBytes(
   // Exact thermal paper dimensions in PDF points (1 mm = 2.83465 pt)
   const is58 = widthMode === "58mm";
   const pageWidth = is58 ? 164.41 : 226.77;
-  const pageHeight = is58 ? 310 : 340;
+  const pageHeight = is58 ? 360 : 405;
   const margin = is58 ? 8 : 12;
-  const fs = is58 ? 8 : 9.5;
-  const qrSize = is58 ? 72 : 96;
+  const fs = is58 ? 9 : 10.5;
+  const qrSize = is58 ? 96 : 124;
 
   const isBuy = ticket.transaction_type === "buy";
   const queueLabel = ticket.queue_code || ticket.ticket_no;
+  const qrNode = await buildExactQrContent({
+    value: queueLabel,
+    size: qrSize,
+    eccLevel: "M",
+    alignment: "center",
+    margin: [0, 3, 0, 7],
+  });
 
   const docDefinition: TDocumentDefinitions = {
     pageSize: { width: pageWidth, height: pageHeight },
@@ -62,13 +70,13 @@ export async function generateQueueSlipPdfBytes(
         text: settings.mill_name,
         alignment: "center",
         bold: true,
-        fontSize: is58 ? 9.5 : 11,
+        fontSize: is58 ? 10.5 : 12.5,
       },
       {
         text: isBuy ? "บัตรคิวรถชั่งเข้า (รับซื้อ)" : "บัตรคิวรถชั่งเข้า (ขายออก)",
         alignment: "center",
         fontSize: fs,
-        margin: [0, 1, 0, 4],
+        margin: [0, 1.5, 0, 5],
       },
       {
         canvas: [
@@ -82,21 +90,16 @@ export async function generateQueueSlipPdfBytes(
             dash: { length: 3 },
           },
         ],
-        margin: [0, 0, 0, 5],
+        margin: [0, 0, 0, 6],
       },
       {
         text: queueLabel,
         alignment: "center",
         bold: true,
-        fontSize: is58 ? 22 : 28,
+        fontSize: is58 ? 26 : 32,
         margin: [0, 2, 0, 4],
       },
-      {
-        qr: queueLabel,
-        fit: qrSize,
-        alignment: "center",
-        margin: [0, 2, 0, 6],
-      },
+      qrNode,
       {
         table: {
           widths: ["auto", "*"],
@@ -141,12 +144,19 @@ export async function generateQueueSlipPdfBytes(
                 text: `${formatWeight(ticket.weight_in)} กก.`,
                 alignment: "right",
                 bold: true,
-                fontSize: fs + 1,
+                fontSize: fs + 1.5,
               },
             ],
           ],
         },
-        layout: "noBorders",
+        layout: {
+          hLineWidth: () => 0,
+          vLineWidth: () => 0,
+          paddingLeft: () => 0,
+          paddingRight: () => 0,
+          paddingTop: () => (is58 ? 2 : 2.5),
+          paddingBottom: () => (is58 ? 2 : 2.5),
+        },
       },
       {
         canvas: [
@@ -160,13 +170,13 @@ export async function generateQueueSlipPdfBytes(
             dash: { length: 3 },
           },
         ],
-        margin: [0, 6, 0, 4],
+        margin: [0, 7, 0, 5],
       },
       {
         text: "กรุณานำบัตรคิวนี้มายื่นเมื่อชั่งรถออก",
         alignment: "center",
-        fontSize: fs - 1,
-        color: "#444444",
+        fontSize: fs - 0.5,
+        color: "#333333",
       },
     ],
   };

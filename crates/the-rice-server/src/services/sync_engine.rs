@@ -324,9 +324,9 @@ async fn apply_stock_movement(
     }
 
     let p = &ev.payload;
-    let warehouse_id = opt_uuid(p, "warehouse_id")?;
+    let warehouse_id = resolve_existing_fk(tx, "warehouses", mill_id, opt_uuid(p, "warehouse_id")?).await?;
     let warehouse_name = req_str(p, "warehouse_name_snapshot")?;
-    let product_id = opt_uuid(p, "product_id")?;
+    let product_id = resolve_existing_fk(tx, "products", mill_id, opt_uuid(p, "product_id")?).await?;
     let product_name = req_str(p, "product_name_snapshot")?;
     let product_category = str_field(p, "product_category_snapshot").unwrap_or_else(|| "paddy".into());
     let movement_type = req_str(p, "movement_type")?;
@@ -403,7 +403,7 @@ async fn apply_audit_log(
     }
 
     let p = &ev.payload;
-    let user_id = opt_uuid(p, "user_id")?;
+    let user_id = resolve_existing_fk(tx, "users", mill_id, opt_uuid(p, "user_id")?).await?;
     let username = str_field(p, "username").unwrap_or_else(|| "system".into());
     let action = req_str(p, "action")?;
     let entity_type = req_str(p, "entity_type")?;
@@ -660,12 +660,12 @@ pub async fn upsert_weigh_ticket_row(
     let transaction_type = req_str(p, "transaction_type")?;
     let status = req_str(p, "status")?;
     let license_plate = req_str(p, "license_plate")?;
-    let company_id = opt_uuid(p, "company_id")?;
+    let company_id = resolve_existing_fk(tx, "companies", mill_id, opt_uuid(p, "company_id")?).await?;
     let company_name = req_str(p, "company_name_snapshot")?;
-    let product_id = opt_uuid(p, "product_id")?;
+    let product_id = resolve_existing_fk(tx, "products", mill_id, opt_uuid(p, "product_id")?).await?;
     let product_name = req_str(p, "product_name_snapshot")?;
     let product_cat = str_field(p, "product_category_snapshot").unwrap_or_else(|| "paddy".into());
-    let warehouse_id = opt_uuid(p, "warehouse_id")?;
+    let warehouse_id = resolve_existing_fk(tx, "warehouses", mill_id, opt_uuid(p, "warehouse_id")?).await?;
     let warehouse_name = str_field(p, "warehouse_name_snapshot").unwrap_or_default();
     let time_in = opt_ts(p, "time_in")?.unwrap_or_else(Utc::now);
     let time_out = opt_ts(p, "time_out")?;
@@ -1186,7 +1186,7 @@ async fn apply_product(
     let category = str_field(p, "category").unwrap_or_else(|| "paddy".into());
     let default_price = f64_field(p, "default_price").unwrap_or(0.0);
     let default_price_unit = str_field(p, "default_price_unit").unwrap_or_else(|| "kg".into());
-    let default_warehouse_id = opt_uuid(p, "default_warehouse_id")?;
+    let default_warehouse_id = resolve_existing_fk(tx, "warehouses", mill_id, opt_uuid(p, "default_warehouse_id")?).await?;
     let is_active = bool_field(p, "is_active").unwrap_or(true);
     let version = i64_field(p, "version").unwrap_or(1) as i32;
     let deleted_at = opt_ts(p, "deleted_at")?;
@@ -1352,7 +1352,7 @@ async fn apply_user(
     let password_hash = req_str(p, "password_hash")?;
     let full_name = req_str(p, "full_name")?;
     let role = str_field(p, "role").unwrap_or_else(|| "operator".into());
-    let role_id = opt_uuid(p, "role_id")?;
+    let role_id = resolve_existing_fk(tx, "roles", mill_id, opt_uuid(p, "role_id")?).await?;
     let is_active = bool_field(p, "is_active").unwrap_or(true);
     let must_change_password = bool_field(p, "must_change_password").unwrap_or(false);
     let version = i64_field(p, "version").unwrap_or(1) as i32;
@@ -1557,6 +1557,24 @@ async fn record_conflict(
     .fetch_one(&mut **tx)
     .await?;
     Ok(existing_id)
+}
+
+async fn resolve_existing_fk(
+    tx: &mut Transaction<'_, Postgres>,
+    table: &str,
+    mill_id: Uuid,
+    candidate: Option<Uuid>,
+) -> ServerResult<Option<Uuid>> {
+    let Some(id) = candidate else {
+        return Ok(None);
+    };
+    let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1 AND mill_id = $2)");
+    let exists: bool = sqlx::query_scalar(&sql)
+        .bind(id)
+        .bind(mill_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(if exists { Some(id) } else { None })
 }
 
 fn str_field(v: &Value, key: &str) -> Option<String> {

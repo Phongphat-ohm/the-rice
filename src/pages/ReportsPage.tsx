@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api } from "../lib/api";
+import { api, useCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import {
   firstDayOfMonthIso,
@@ -31,7 +31,8 @@ import { ThaiDateInput } from "../components/ThaiDateInput";
 const PIE_COLORS = ["#b45309", "#047857", "#1d4ed8", "#d97706", "#7c3aed", "#be123c"];
 
 export function ReportsPage({ user }: { user: SessionUser }) {
-  const canExport = hasPermission(user, "reports.export");
+  const caps = useCapabilities();
+  const canExport = caps.canExportFiles && hasPermission(user, "reports.export");
   const [dateFrom, setDateFrom] = useState(firstDayOfMonthIso());
   const [dateTo, setDateTo] = useState(todayIsoDate());
   const [txType, setTxType] = useState("");
@@ -146,7 +147,11 @@ export function ReportsPage({ user }: { user: SessionUser }) {
       const bytes = Array.from(new Uint8Array(buf));
       const filename = `therice_report_${dateFrom}_to_${dateTo}.xlsx`;
       const savedPath = await api.saveExportFile(filename, bytes);
-      void swal.alertSuccess("ส่งออกไฟล์ Excel สำเร็จ", `บันทึกไว้ที่: ${savedPath}`);
+      if (caps.isDesktop) {
+        void swal.alertSuccess("ส่งออกไฟล์ Excel สำเร็จ", `บันทึกไว้ที่: ${savedPath}`);
+      } else {
+        void swal.toastSuccess(`ดาวน์โหลดไฟล์ ${filename} เรียบร้อยแล้ว`);
+      }
     } catch (err) {
       void swal.alertError("ไม่สามารถส่งออก Excel ได้", String(err));
     } finally {
@@ -164,7 +169,11 @@ export function ReportsPage({ user }: { user: SessionUser }) {
       const bytes = Array.from(new TextEncoder().encode(csv));
       const filename = `therice_report_${dateFrom}_to_${dateTo}.csv`;
       const savedPath = await api.saveExportFile(filename, bytes);
-      void swal.alertSuccess("ส่งออกไฟล์ CSV สำเร็จ", `บันทึกไว้ที่: ${savedPath}`);
+      if (caps.isDesktop) {
+        void swal.alertSuccess("ส่งออกไฟล์ CSV สำเร็จ", `บันทึกไว้ที่: ${savedPath}`);
+      } else {
+        void swal.toastSuccess(`ดาวน์โหลดไฟล์ ${filename} เรียบร้อยแล้ว`);
+      }
     } catch (err) {
       void swal.alertError("ไม่สามารถส่งออก CSV ได้", String(err));
     } finally {

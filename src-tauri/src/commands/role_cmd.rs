@@ -2,7 +2,7 @@ use chrono::Local;
 use rusqlite::{params, Connection};
 use tauri::State;
 
-use crate::db::{with_transaction, write_audit_log};
+use crate::db::{outbox, with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
 use crate::security::auth::require_auth;
 use crate::security::rbac::{
@@ -159,7 +159,7 @@ pub fn create_role(state: State<AppState>, req: CreateRoleRequest) -> AppResult<
     ensure_not_escalating(&actor_access, &req.permissions)?;
 
     let now = Local::now().to_rfc3339();
-    with_transaction(&mut conn, &state.paths.logs_dir, "CREATE_ROLE", &actor.username, |tx| {
+    let created = with_transaction(&mut conn, &state.paths.logs_dir, "CREATE_ROLE", &actor.username, |tx| {
         tx.execute(
             "INSERT INTO roles (code, name, description, is_system, is_super_admin, created_at, updated_at)
              VALUES (?1, ?2, ?3, 0, 0, ?4, ?4)",
@@ -181,6 +181,7 @@ pub fn create_role(state: State<AppState>, req: CreateRoleRequest) -> AppResult<
             )?;
         }
 
+        outbox::enqueue_role(tx, role_id, "insert")?;
         let created = load_role_by_id(tx, role_id)?;
         write_audit_log(
             tx,
@@ -192,7 +193,9 @@ pub fn create_role(state: State<AppState>, req: CreateRoleRequest) -> AppResult<
             serde_json::to_string(&created).ok(),
         )?;
         Ok(created)
-    })
+    })?;
+    state.notify_sync();
+    Ok(created)
 }
 
 #[tauri::command]
@@ -232,7 +235,7 @@ pub fn update_role(state: State<AppState>, req: UpdateRoleRequest) -> AppResult<
     }
 
     let now = Local::now().to_rfc3339();
-    with_transaction(&mut conn, &state.paths.logs_dir, "UPDATE_ROLE", &actor.username, |tx| {
+    let after = with_transaction(&mut conn, &state.paths.logs_dir, "UPDATE_ROLE", &actor.username, |tx| {
         tx.execute(
             "UPDATE roles SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
             params![name, description, now, req.id],
@@ -246,6 +249,7 @@ pub fn update_role(state: State<AppState>, req: UpdateRoleRequest) -> AppResult<
             )?;
         }
 
+        outbox::enqueue_role(tx, req.id, "update")?;
         let after = load_role_by_id(tx, req.id)?;
         write_audit_log(
             tx,
@@ -257,7 +261,9 @@ pub fn update_role(state: State<AppState>, req: UpdateRoleRequest) -> AppResult<
             serde_json::to_string(&after).ok(),
         )?;
         Ok(after)
-    })
+    })?;
+    state.notify_sync();
+    Ok(after)
 }
 
 #[tauri::command]

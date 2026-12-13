@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::commands::warehouse_cmd::record_stock_movement;
-use crate::db::{active_station_code, next_ticket_number_in, with_transaction, write_audit_log};
+use crate::db::{active_station_code, next_ticket_number_in, outbox, with_transaction, write_audit_log};
 use crate::domain::milling::{calculate_milling, round2, MillingOutputCalcInput};
 use crate::error::{AppError, AppResult};
 use crate::security::rbac::require_permission;
@@ -1147,13 +1147,19 @@ pub fn start_milling_batch(
         require_permission(&conn, &session, "milling.create")?
     };
 
-    with_transaction(
+    let batch = with_transaction(
         &mut conn,
         &state.paths.logs_dir,
         "START_MILLING_BATCH",
         &user.username,
-        |tx| start_milling_batch_inner(tx, &user.username, &user, req),
-    )
+        |tx| {
+            let b = start_milling_batch_inner(tx, &user.username, &user, req)?;
+            outbox::enqueue_milling_batch(tx, b.id, "insert")?;
+            Ok(b)
+        },
+    )?;
+    state.notify_sync();
+    Ok(batch)
 }
 
 #[tauri::command]
@@ -1173,13 +1179,19 @@ pub fn complete_milling_batch(
         require_permission(&conn, &session, "milling.create")?
     };
 
-    with_transaction(
+    let batch = with_transaction(
         &mut conn,
         &state.paths.logs_dir,
         "COMPLETE_MILLING_BATCH",
         &user.username,
-        |tx| complete_milling_batch_inner(tx, &user.username, &user, req),
-    )
+        |tx| {
+            let b = complete_milling_batch_inner(tx, &user.username, &user, req)?;
+            outbox::enqueue_milling_batch(tx, b.id, "update")?;
+            Ok(b)
+        },
+    )?;
+    state.notify_sync();
+    Ok(batch)
 }
 
 #[tauri::command]
@@ -1199,13 +1211,19 @@ pub fn edit_milling_batch(
         require_permission(&conn, &session, "milling.edit")?
     };
 
-    with_transaction(
+    let batch = with_transaction(
         &mut conn,
         &state.paths.logs_dir,
         "EDIT_MILLING_BATCH",
         &user.username,
-        |tx| edit_milling_batch_inner(tx, &user.username, &user, req),
-    )
+        |tx| {
+            let b = edit_milling_batch_inner(tx, &user.username, &user, req)?;
+            outbox::enqueue_milling_batch(tx, b.id, "update")?;
+            Ok(b)
+        },
+    )?;
+    state.notify_sync();
+    Ok(batch)
 }
 
 #[tauri::command]
@@ -1339,13 +1357,19 @@ pub fn void_milling_batch(
         require_permission(&conn, &session, "milling.void")?
     };
 
-    with_transaction(
+    let batch = with_transaction(
         &mut conn,
         &state.paths.logs_dir,
         "VOID_MILLING_BATCH",
         &admin.username,
-        |tx| void_milling_batch_inner(tx, &admin, batch_id, reason),
-    )
+        |tx| {
+            let b = void_milling_batch_inner(tx, &admin, batch_id, reason)?;
+            outbox::enqueue_milling_batch(tx, b.id, "update")?;
+            Ok(b)
+        },
+    )?;
+    state.notify_sync();
+    Ok(batch)
 }
 
 #[cfg(test)]

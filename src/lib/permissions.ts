@@ -1,4 +1,5 @@
 import type { SessionUser } from "../types/models";
+import { getCapabilities, type RuntimeCapabilities } from "./api";
 
 export const TAB_PERMISSION_MAP: Record<string, string | string[] | null> = {
   dashboard: "dashboard.view",
@@ -44,17 +45,25 @@ export function hasAnyPermission(
   return permissions.some((p) => user.permissions.includes(p));
 }
 
-export function canAccessTab(user: SessionUser | null | undefined, tabId: string): boolean {
+export function canAccessTab(
+  user: SessionUser | null | undefined,
+  tabId: string,
+  capabilities: RuntimeCapabilities = getCapabilities()
+): boolean {
   if (!user) return false;
+  if (!capabilities.supportedTabs.includes(tabId)) return false;
   const required = TAB_PERMISSION_MAP[tabId];
   if (!required) return true;
   if (Array.isArray(required)) return hasAnyPermission(user, required);
   return hasPermission(user, required);
 }
 
-export function getFirstAllowedTab(user: SessionUser | null | undefined): string {
+export function getFirstAllowedTab(
+  user: SessionUser | null | undefined,
+  capabilities: RuntimeCapabilities = getCapabilities()
+): string {
   for (const tab of TAB_FALLBACK_ORDER) {
-    if (canAccessTab(user, tab)) return tab;
+    if (canAccessTab(user, tab, capabilities)) return tab;
   }
   return "settings";
 }

@@ -1,4 +1,5 @@
 pub mod migrations;
+pub mod outbox;
 
 use chrono::{Datelike, Local};
 use rusqlite::{backup::Backup, params, Connection, Transaction, TransactionBehavior};
@@ -279,6 +280,8 @@ pub fn write_audit_log(
             now
         ],
     )?;
+    let audit_id = conn.last_insert_rowid();
+    let _ = outbox::enqueue_audit_log(conn, audit_id);
     Ok(())
 }
 

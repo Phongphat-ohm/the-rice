@@ -376,3 +376,148 @@ export interface EditMillingBatchRequest {
   remarks: string;
   reason: string;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4: Hybrid Cloud Sync Types
+// ---------------------------------------------------------------------------
+
+export interface DeviceConfig {
+  mode: "offline" | "online";
+  server_url: string;
+  mill_id: string;
+  station_code: string;
+  device_id: string;
+  last_pulled_cursor: number;
+  has_tokens: boolean;
+  updated_at: string;
+}
+
+export interface SyncStatus {
+  mode: "offline" | "online";
+  state: "offline" | "idle" | "syncing" | "error";
+  station_code: string;
+  server_url: string;
+  pending_count: number;
+  conflict_count: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface SyncConflict {
+  id: number;
+  cloud_id: string | null;
+  event_id: string;
+  entity_table: string;
+  entity_uuid: string;
+  local_json: Record<string, unknown>;
+  incoming_json: Record<string, unknown>;
+  reason: string;
+  status: "pending" | "resolved" | "dismissed";
+  resolution: Record<string, unknown> | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface ConfigureOnlineSyncRequest {
+  server_url: string;
+  station_code: string;
+  device_name: string;
+  username: string;
+  password: string;
+  mill_id?: string | null;
+}
+
+export interface ResolveConflictRequest {
+  conflict_id: number;
+  action: "keep_server" | "apply_incoming" | "dismiss";
+  note: string;
+}
+
+export interface ResyncResult {
+  backup_filename: string;
+  pulled_events: number;
+  latest_seq: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 5: Legacy Offline-to-Online Migration Types
+// ---------------------------------------------------------------------------
+
+export interface MigrationTableCounts {
+  warehouses: number;
+  companies: number;
+  products: number;
+  weigh_tickets: number;
+  stock_movements: number;
+  milling_batches: number;
+  milling_revisions: number;
+  roles: number;
+  users: number;
+  audit_logs: number;
+}
+
+export interface WarehouseStockParity {
+  warehouse_uuid: string;
+  warehouse_code: string;
+  warehouse_name: string;
+  total_kg: number;
+}
+
+export interface MigrationParitySnapshot {
+  counts: MigrationTableCounts;
+  buy_count: number;
+  buy_net_amount: number;
+  sell_count: number;
+  sell_net_amount: number;
+  warehouses_stock: WarehouseStockParity[];
+  latest_seq: number;
+}
+
+export interface PreflightReport {
+  ready: boolean;
+  errors: string[];
+  warnings: string[];
+  snapshot: MigrationParitySnapshot;
+}
+
+export interface MigrationUploadRequest {
+  server_url: string;
+  station_code: string;
+  device_name: string;
+  username: string;
+  password: string;
+  bootstrap_if_empty: boolean;
+}
+
+export interface MigrationProgressPayload {
+  table: string;
+  step_index: number;
+  total_steps: number;
+  uploaded_rows: number;
+  total_rows: number;
+  percent: number;
+}
+
+export interface MigrationUploadResult {
+  backup_filename: string;
+  mill_id: string;
+  station_code: string;
+  total_uploaded: number;
+  total_skipped: number;
+  latest_seq: number;
+}
+
+export interface ParityDiff {
+  field: string;
+  label: string;
+  local_value: string;
+  cloud_value: string;
+}
+
+export interface ParityComparisonResult {
+  matched: boolean;
+  local: MigrationParitySnapshot;
+  cloud: MigrationParitySnapshot;
+  diffs: ParityDiff[];
+}

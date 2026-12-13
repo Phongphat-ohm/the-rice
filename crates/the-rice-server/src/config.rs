@@ -15,6 +15,22 @@ pub struct ServerConfig {
     pub bootstrap_token: Option<String>,
     pub auth_rate_limit_max: u32,
     pub auth_rate_limit_window_secs: u64,
+    pub web_write_enabled: bool,
+    pub log_format: String,
+}
+
+fn resolve_bind_addr(bind_env: Option<&str>, port_env: Option<&str>) -> ServerResult<SocketAddr> {
+    let bind_raw = if let Some(addr) = bind_env.map(str::trim).filter(|s| !s.is_empty()) {
+        addr.to_string()
+    } else if let Some(port) = port_env.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("0.0.0.0:{port}")
+    } else {
+        "0.0.0.0:8080".to_string()
+    };
+
+    bind_raw
+        .parse()
+        .map_err(|e| ServerError::Config(format!("Invalid BIND_ADDR '{bind_raw}': {e}")))
 }
 
 impl ServerConfig {
@@ -33,10 +49,9 @@ impl ServerConfig {
             ));
         }
 
-        let bind_raw = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
-        let bind_addr: SocketAddr = bind_raw
-            .parse()
-            .map_err(|e| ServerError::Config(format!("Invalid BIND_ADDR '{bind_raw}': {e}")))?;
+        let bind_env = std::env::var("BIND_ADDR").ok();
+        let port_env = std::env::var("PORT").ok();
+        let bind_addr = resolve_bind_addr(bind_env.as_deref(), port_env.as_deref())?;
 
         let cors_origins = std::env::var("CORS_ORIGINS")
             .ok()
@@ -88,6 +103,17 @@ impl ServerConfig {
             .filter(|&v| v >= 1)
             .unwrap_or(60);
 
+        let web_write_enabled = std::env::var("WEB_WRITE_ENABLED")
+            .ok()
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+
+        let log_format = std::env::var("LOG_FORMAT")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| v == "json" || v == "pretty")
+            .unwrap_or_else(|| "pretty".to_string());
+
         Ok(Self {
             database_url,
             jwt_secret,
@@ -100,6 +126,8 @@ impl ServerConfig {
             bootstrap_token,
             auth_rate_limit_max,
             auth_rate_limit_window_secs,
+            web_write_enabled,
+            log_format,
         })
     }
 
@@ -116,6 +144,8 @@ impl ServerConfig {
             bootstrap_token: None,
             auth_rate_limit_max: 200,
             auth_rate_limit_window_secs: 60,
+            web_write_enabled: false,
+            log_format: "pretty".to_string(),
         }
     }
 }
@@ -130,5 +160,21 @@ mod tests {
         assert!(cfg.jwt_secret.len() >= 32);
         assert_eq!(cfg.access_token_ttl_secs, 900);
         assert_eq!(cfg.refresh_token_ttl_days, 30);
+        assert!(!cfg.web_write_enabled);
+        assert_eq!(cfg.log_format, "pretty");
+    }
+
+    #[test]
+    fn test_resolve_bind_addr_precedence() {
+        let explicit = resolve_bind_addr(Some("127.0.0.1:9000"), Some("3000")).unwrap();
+        assert_eq!(explicit, "127.0.0.1:9000".parse::<SocketAddr>().unwrap());
+
+        let from_port = resolve_bind_addr(None, Some("3000")).unwrap();
+        assert_eq!(from_port, "0.0.0.0:3000".parse::<SocketAddr>().unwrap());
+
+        let fallback = resolve_bind_addr(Some("  "), None).unwrap();
+        assert_eq!(fallback, "0.0.0.0:8080".parse::<SocketAddr>().unwrap());
+
+        assert!(resolve_bind_addr(None, Some("not-a-port")).is_err());
     }
 }

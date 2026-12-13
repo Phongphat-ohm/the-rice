@@ -2,7 +2,7 @@ use chrono::Local;
 use rusqlite::params;
 use tauri::State;
 
-use crate::db::{with_transaction, write_audit_log};
+use crate::db::{outbox, with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
 use crate::security::rbac::{require_any_permission, require_permission};
 use crate::state::AppState;
@@ -64,7 +64,7 @@ pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppR
 
     let now = Local::now().to_rfc3339();
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_COMPANY", &user.username, |tx| {
+    let company = with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_COMPANY", &user.username, |tx| {
         let id = if let Some(existing_id) = req.id {
             tx.execute(
                 "UPDATE companies
@@ -110,6 +110,9 @@ pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppR
             new_id
         };
 
+        let op = if req.id.is_some() { "update" } else { "insert" };
+        outbox::enqueue_company(tx, id, op)?;
+
         let company = tx.query_row(
             "SELECT id, code, name, phone, address, tax_id, company_type, is_active, created_at FROM companies WHERE id = ?1",
             params![id],
@@ -129,7 +132,9 @@ pub fn upsert_company(state: State<AppState>, req: UpsertCompanyRequest) -> AppR
         )?;
 
         Ok(company)
-    })
+    })?;
+    state.notify_sync();
+    Ok(company)
 }
 
 #[tauri::command]
@@ -209,7 +214,7 @@ pub fn upsert_product(state: State<AppState>, req: UpsertProductRequest) -> AppR
 
     let now = Local::now().to_rfc3339();
 
-    with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_PRODUCT", &user.username, |tx| {
+    let product = with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_PRODUCT", &user.username, |tx| {
         let id = if let Some(existing_id) = req.id {
             tx.execute(
                 "UPDATE products
@@ -256,6 +261,9 @@ pub fn upsert_product(state: State<AppState>, req: UpsertProductRequest) -> AppR
             new_id
         };
 
+        let op = if req.id.is_some() { "update" } else { "insert" };
+        outbox::enqueue_product(tx, id, op)?;
+
         let product = tx.query_row(
             "SELECT p.id, p.code, p.name, p.category, p.default_price, p.default_price_unit,
                     p.default_warehouse_id, COALESCE(w.name, ''), p.is_active, p.created_at
@@ -280,5 +288,7 @@ pub fn upsert_product(state: State<AppState>, req: UpsertProductRequest) -> AppR
         )?;
 
         Ok(product)
-    })
+    })?;
+    state.notify_sync();
+    Ok(product)
 }
