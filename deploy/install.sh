@@ -37,8 +37,13 @@ fi
 # 2. Ensure Docker Engine + Compose v2
 if ! command -v docker >/dev/null 2>&1; then
   echo "[2/5] Installing Docker Engine & Compose plugin..."
-  if ! curl -fsSL https://get.docker.com | $SUDO sh; then
-    echo "      get.docker.com failed (e.g. unsupported plugin on older Ubuntu/Debian) — installing core Docker packages..."
+  if command -v apt-get >/dev/null 2>&1 && [ -f /etc/apt/sources.list.d/docker.list ]; then
+    $SUDO apt-get update -qq
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+      docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+      || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2
+  elif ! curl -fsSL https://get.docker.com | $SUDO sh; then
+    echo "      get.docker.com failed — installing core Docker packages..."
     if command -v apt-get >/dev/null 2>&1; then
       $SUDO apt-get update -qq
       $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
