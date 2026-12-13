@@ -14,8 +14,10 @@ echo "  The Rice — One-Stop Docker Server & Web Installer (Linux)"
 echo "============================================================"
 
 SUDO=""
+SUDO_E=""
 if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
   SUDO="sudo"
+  SUDO_E="sudo -E"
 fi
 
 # 1. Ensure git & curl
@@ -81,12 +83,12 @@ fi
 if [ "$NEED_NODE" -eq 1 ]; then
   echo "[3/5] Installing Node.js LTS..."
   if command -v apt-get >/dev/null 2>&1; then
-    (curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - \
-      || curl -fsSL https://deb.nodesource.com/setup_20.x | $SUDO -E bash -)
+    (curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO_E bash - \
+      || curl -fsSL https://deb.nodesource.com/setup_20.x | $SUDO_E bash -)
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs
   elif command -v dnf >/dev/null 2>&1; then
-    (curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO -E bash - \
-      || curl -fsSL https://rpm.nodesource.com/setup_20.x | $SUDO -E bash -)
+    (curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO_E bash - \
+      || curl -fsSL https://rpm.nodesource.com/setup_20.x | $SUDO_E bash -)
     $SUDO dnf install -y -q nodejs
   else
     echo "ERROR: Please install Node.js 20+ manually." >&2
