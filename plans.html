@@ -919,7 +919,7 @@
     <main id="main-content" class="main-col">
       <div class="panel" role="note" style="padding: 12px 16px; background: var(--accent-soft); border-color: var(--accent-border); font-size: 13px; color: var(--ink-primary);">
         <strong style="color: var(--accent-hover);">ข้อกำหนดการอัปเดตสถานะ:</strong>
-        ทุกครั้งที่ทำงาน แก้บั๊ก หรือตรวจรับงานเสร็จในแต่ละ Task/Phase ต้องกลับมาอัปเดตสถานะใน <code class="mono">plans.html</code> (<code class="mono">DEFAULT_STATE</code>) ให้ตรงกับสถานะจริงเสมอ (ปัจจุบัน: Phase 0–2 เสร็จสมบูรณ์, Phase 3–7 รอดำเนินการ)
+        ทุกครั้งที่ทำงาน แก้บั๊ก หรือตรวจรับงานเสร็จในแต่ละ Task/Phase ต้องกลับมาอัปเดตสถานะใน <code class="mono">plans.html</code> (<code class="mono">DEFAULT_STATE</code>) ให้ตรงกับสถานะจริงเสมอ (ปัจจุบัน: Phase 0–3 เสร็จสมบูรณ์, Phase 4–7 รอดำเนินการ)
       </div>
 
       <details class="arch-details" open>
@@ -1418,12 +1418,12 @@
         "2.2": "done",
         "2.3": "done",
         "2.4": "done",
-        // Phase 3: Online Backend API Server (รอดำเนินการ)
-        "3.1": "pending",
-        "3.2": "pending",
-        "3.3": "pending",
-        "3.4": "pending",
-        "3.5": "pending",
+        // Phase 3: Online Backend API Server (เสร็จสมบูรณ์)
+        "3.1": "done",
+        "3.2": "done",
+        "3.3": "done",
+        "3.4": "done",
+        "3.5": "done",
         // Phase 4: Desktop Hybrid Sync Engine & Online Mode UI (รอดำเนินการ)
         "4.1": "pending",
         "4.2": "pending",
@@ -1457,7 +1457,12 @@
         "2.1": "เสร็จสมบูรณ์ — UUIDv7 backfill + AFTER INSERT triggers + updated_at backfill (commit 915de99)",
         "2.2": "เสร็จสมบูรณ์ — device_config/sync_outbox/sync_conflicts + reset_system cleanup (commit 915de99)",
         "2.3": "เสร็จสมบูรณ์ — station_sequences + station-prefixed queue/ticket/milling + queue search (commit 915de99)",
-        "2.4": "เสร็จสมบูรณ์ — 0001_init.sql ผ่านทดสอบบน PostgreSQL 16 (commit 915de99)"
+        "2.4": "เสร็จสมบูรณ์ — 0001_init.sql ผ่านทดสอบบน PostgreSQL 16 (commit 915de99)",
+        "3.1": "เสร็จสมบูรณ์ — Axum HTTP server, PgPool, tracing, CORS/compression/limit, rate limiter, graceful shutdown, GET /health + additive migration 0002",
+        "3.2": "เสร็จสมบูรณ์ — Cloud bootstrap, Argon2 login, JWT access + rotating hashed refresh token (reuse detection), live RBAC middleware และ /api/v1/devices/register",
+        "3.3": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/sync/push + GET /api/v1/sync/pull ตาม Hybrid Conflict Policy (Append-Only, State Machine + Conflict Queue, LWW)",
+        "3.4": "เสร็จสมบูรณ์ — Real-time SSE GET /api/v1/sync/stream แยก broadcast channel ตาม mill_id พร้อม heartbeat และ lagged resync (ทดสอบส่งถึง < 1s)",
+        "3.5": "เสร็จสมบูรณ์ — Direct REST API (/dashboard, /reports, /tickets, /payments, /warehouses, /master, /settings, /conflicts/resolve) พร้อม RBAC และ Integration Tests บน PostgreSQL"
       }
     };
 

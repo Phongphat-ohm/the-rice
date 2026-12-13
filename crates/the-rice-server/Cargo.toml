@@ -3,9 +3,32 @@ name = "the-rice-server"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description = "Cloud sync server for The Rice (Axum + PostgreSQL, Phase 3+); contains the authoritative PostgreSQL schema"
+description = "Cloud sync server for The Rice (Axum + PostgreSQL, Phase 3+)"
+
+[lib]
+name = "the_rice_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "the-rice-server"
+path = "src/main.rs"
 
 [dependencies]
+the-rice-core = { path = "../the-rice-core" }
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-core = "0.3"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "compression-gzip", "trace", "limit"] }
+jsonwebtoken = "9"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+dotenvy = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -13,6 +36,6 @@ uuid.workspace = true
 chrono.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "macros", "uuid", "chrono"] }
+http-body-util = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 postgresql_embedded = "0.22"

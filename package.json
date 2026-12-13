@@ -8,7 +8,13 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "api": "cargo run -p the-rice-server --bin the-rice-server",
+    "api:dev": "cargo run -p the-rice-server --example dev_server",
+    "server:dev": "cargo run -p the-rice-server --example dev_server",
+    "test": "cargo test --workspace",
+    "test:server": "cargo test -p the-rice-server -- --include-ignored",
+    "test:all": "cargo test --workspace -- --include-ignored"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-thai": "^5.3.1",

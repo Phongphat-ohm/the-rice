@@ -171,5 +171,7 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 
 การค้นหาคิวรองรับ `1`, `Q001` และ `S1-Q001` ตัวนับเดิมไม่ถูกแตะเมื่อสลับโหมด และ `reset_system` ล้าง `station_sequences`, `sync_outbox`, `sync_conflicts` (และ `device_config` เมื่อ Factory Reset)
 
-### 6.4 PostgreSQL (`crates/the-rice-server/migrations/0001_init.sql`)
-Schema ฝั่ง Cloud ใช้ `UUID` เป็นคีย์หลักและมี `mill_id` ในทุกตารางธุรกิจ น้ำหนักและเงินใช้ `NUMERIC` ตารางเพิ่มเติม: `mills`, `devices` (`UNIQUE (mill_id, station_code)`), `refresh_tokens`, `sync_events` (`seq BIGSERIAL` เป็น Cursor สำหรับ Pull) ทดสอบด้วย `cargo test -p the-rice-server -- --ignored`
+### 6.4 PostgreSQL (`crates/the-rice-server/migrations/`)
+- `0001_init.sql` (Phase 2): Schema ฝั่ง Cloud ใช้ `UUID` เป็นคีย์หลักและมี `mill_id` ในทุกตารางธุรกิจ น้ำหนักและเงินใช้ `NUMERIC` ตารางเพิ่มเติม: `mills`, `devices` (`UNIQUE (mill_id, station_code)`), `refresh_tokens`, `sync_events` (`seq BIGSERIAL` เป็น Cursor สำหรับ Pull), `sync_conflicts`
+- `0002_phase3_server_support.sql` (Phase 3): Additive migration เพิ่มตาราง `user_permission_overrides` (RBAC grant/deny ต่อผู้ใช้ตรงกับ Desktop), คอลัมน์ `app_settings.auto_open_queue_slip`, คอลัมน์ `refresh_tokens.family_id` (สำหรับตรวจ Refresh Token Reuse Detection) และ `uq_sync_conflicts_mill_event` (`UNIQUE (mill_id, event_id)`)
+- ทดสอบ Migration และ API Integration บน PostgreSQL ได้ด้วย `pnpm test:server` (หรือ `cargo test -p the-rice-server -- --include-ignored`)

@@ -29,10 +29,16 @@ pnpm tauri dev
 # 3. ตรวจสอบ TypeScript และ Build เฉพาะ Frontend (dist/)
 pnpm build
 
-# 4. รันชุดทดสอบฝั่ง Rust (Unit & Integration Tests)
-cargo test --manifest-path src-tauri/Cargo.toml
+# 4. รันชุดทดสอบฝั่ง Rust (Unit Tests ทั้ง Workspace)
+pnpm test
 
-# 5. สร้างไฟล์ติดตั้ง Windows (.exe / .msi / NSIS)
+# 5. รันชุดทดสอบ Phase 3 Server + PostgreSQL Integration Tests (ใช้ Embedded PG อัตโนมัติ)
+pnpm test:server
+
+# 6. รันชุดทดสอบทั้งหมดทั้งโปรเจกต์ในคำสั่งเดียว
+pnpm test:all
+
+# 7. สร้างไฟล์ติดตั้ง Windows (.exe / .msi / NSIS)
 pnpm tauri build
 ```
 
@@ -102,3 +108,35 @@ pnpm tauri build
 2. **คืนค่าโรงงาน (`factory_reset`)**:
    - ล้างข้อมูลทุกตารางทั้ง 11 ตาราง และล้าง Session ปัจจุบัน
    - โปรแกรมจะกลับไปแสดงหน้า **Setup Wizard** เหมือนติดตั้งใหม่ครั้งแรก
+
+---
+
+## 7. การรัน Cloud API Server (`the-rice-server` — Phase 3)
+
+เซิร์ฟเวอร์ฝั่ง Cloud อ่านค่าคอนฟิกจากไฟล์ `.env` ที่รากโปรเจกต์ (หรือ Environment Variables ของระบบ โดยค่าของ OS จะมีความสำคัญสูงกว่า `.env`)
+
+### 7.1 การตั้งค่า `.env`
+คัดลอกไฟล์ต้นแบบ [.env.example](../.env.example) เป็น `.env` (ไฟล์ `.env` ถูกกันไว้ใน `.gitignore` แล้ว):
+
+```powershell
+Copy-Item .env.example .env
+```
+
+ตัวแปรสำคัญ:
+- `DATABASE_URL` — Connection string ของ PostgreSQL (เช่น `postgres://user:pass@127.0.0.1:5433/therice?sslmode=disable`)
+- `JWT_SECRET` — Secret key สำหรับเซ็น JWT (ต้องยาวอย่างน้อย 32 ตัวอักษร)
+- `BIND_ADDR` — พอร์ตที่เปิดรับ HTTP (ค่าเริ่มต้น `0.0.0.0:8080` หรือ `127.0.0.1:8080`)
+- `CORS_ORIGINS` — Origin ที่อนุญาตคั่นด้วย `,`
+- `BOOTSTRAP_TOKEN` — (Optional) โทเค็นสำหรับป้องกัน `POST /api/v1/setup/bootstrap`
+
+### 7.2 คำสั่งรันเซิร์ฟเวอร์
+```powershell
+# รัน production binary โดยเชื่อมกับ PostgreSQL ตาม DATABASE_URL ใน .env
+pnpm api
+
+# รันโหมดพัฒนา (หากเว้น/comment DATABASE_URL ไว้ จะเปิด Embedded PostgreSQL ให้อัตโนมัติ)
+pnpm api:dev
+```
+*(หมายเหตุ: ใช้ `pnpm api` แทน `pnpm server` เพราะ `server` เป็นคำสั่ง built-in ของตัว pnpm)*
+
+ตรวจสอบว่าเซิร์ฟเวอร์ทำงานปกติได้ที่ `GET http://127.0.0.1:8080/health` (ต้องตอบกลับ `{"status":"ok","version":"2.0.0","db":"ok"}`) และกด `Ctrl+C` เพื่อปิดเซิร์ฟเวอร์แบบ Graceful Shutdown

@@ -153,7 +153,7 @@
 
 ---
 
-## 5. Cargo Workspace (Phase 1–2)
+## 5. Cargo Workspace (Phase 1–3)
 
 Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
 
@@ -161,8 +161,44 @@ Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
 | :--- | :--- |
 | `crates/the-rice-core` | Logic ที่ไม่ผูก Tauri/SQLite: `calculator`, `milling`, `auth` (Argon2 + RBAC + `PERMISSIONS`), `models` (DTO), `validation`, `sync_rules` (State Machine และ Hybrid Conflict Policy) |
 | `src-tauri` | แอป Desktop: SQLite, migrations, Tauri IPC commands, การเชื่อมต่อ RBAC กับฐานข้อมูล |
-| `crates/the-rice-server` | ฝั่ง Cloud (Phase 3+): ปัจจุบันมี PostgreSQL schema (`migrations/0001_init.sql`) และชุดทดสอบ Migration |
+| `crates/the-rice-server` | Cloud Sync & REST API Server (Axum + PostgreSQL, Phase 3): Auth/JWT/Refresh Rotation, Device Registration, Idempotent Sync Push/Pull, Real-Time SSE และ Direct REST API |
 
-ข้อผิดพลาดใน core ใช้ `CoreError` แล้วแปลงเป็น `AppError` ผ่าน `From<CoreError>` ทำให้ข้อความและรูปแบบ IPC เหมือนเดิม
+ข้อผิดพลาดใน core ใช้ `CoreError` แล้วแปลงเป็น `AppError` (ฝั่ง Desktop) และ `ServerError` (ฝั่ง Cloud) ทำให้สูตรและข้อความผิดพลาดสอดคล้องกันทั้ง 2 ฝั่ง
 
 รูปแบบเลขที่เอกสารและตาราง Sync ดูที่ [database-schema.md](./database-schema.md#6-ส่วนขยาย-sync-ready-phase-2)
+
+---
+
+## 6. Cloud API Server (`crates/the-rice-server` — Phase 3)
+
+พัฒนาด้วย **Axum 0.8 + Tokio + SQLx (PostgreSQL) + Tower-HTTP** (CORS, Gzip Compression, Trace, 10 MiB Body Limit, In-Memory Sliding-Window Rate Limiter สำหรับ Auth และ Graceful Shutdown) โดยอ่านค่าคอนฟิกจาก `.env` หรือ Environment Variables ผ่าน `dotenvy`
+
+### 6.1 ระบบยืนยันตัวตนและสิทธิ์ฝั่ง Cloud
+- **Access Token**: HS256 JWT (`sub`, `mill_id`, `username`, `role`, `device_id`, `jti`, `iat`, `exp`) อายุเริ่มต้น 15 นาที
+- **Refresh Token**: 32-byte CSPRNG เก็บเป็น SHA-256 hash ในตาราง `refresh_tokens` พร้อม `family_id` — เมื่อมีการหมุนโทเค็น (`/auth/refresh`) หากพบการนำโทเค็นเก่าที่ถูก revoke แล้วมาใช้ซ้ำ ระบบจะยกเลิกทั้ง `family_id` ทันที
+- **Live RBAC Middleware**: ตรวจสอบ `is_active`, `must_change_password` และคำนวณสิทธิ์จริงจาก `roles` + `role_permissions` + `user_permission_overrides` ทุกคำขอ
+
+### 6.2 รายการ HTTP Endpoints (`/api/v1/...`)
+
+| กลุ่ม | Method & Path | สิทธิ์ / การตรวจ | หน้าที่ |
+| :--- | :--- | :--- | :--- |
+| **Health** | `GET /health` | Public | ตรวจสอบสถานะเซิร์ฟเวอร์และ `SELECT 1` บน PostgreSQL |
+| **Bootstrap** | `POST /api/v1/setup/bootstrap` | Public (One-shot / `X-Bootstrap-Token`) | สร้าง `mill`, system roles (`super_admin`/`operator`), `app_settings` และผู้ดูแลคนแรกเมื่อระบบยังว่าง |
+| **Auth** | `POST /api/v1/auth/login` | Public (Rate-limited) | ตรวจ Argon2 ผ่าน `the-rice-core` ออก Access JWT + Refresh Token |
+| **Auth** | `POST /api/v1/auth/refresh` | Public (Rate-limited) | หมุน Refresh Token แบบ Atomic พร้อมตรวจ Reuse Detection |
+| **Auth** | `POST /api/v1/auth/logout` | Auth | ยกเลิก Refresh Token และบันทึก `LOGOUT` audit log |
+| **Auth** | `GET /api/v1/auth/me` | Auth | คืนข้อมูลผู้ใช้และรายการสิทธิ์ที่มีผลจริง |
+| **Auth** | `POST /api/v1/auth/change-password` | Auth (รวม `must_change_password`) | เปลี่ยนรหัสผ่าน, เคลียร์ `must_change_password` และยกเลิก refresh tokens เดิม |
+| **Devices** | `POST /api/v1/devices/register` | `settings.general` | ผูก `device_id` กับ `station_code` (ห้ามซ้ำในโรงสีเดียวกัน → `409 Conflict`) |
+| **Devices** | `GET /api/v1/devices` | `settings.general` | แสดงรายการเครื่องชั่งที่ลงทะเบียนในโรงสี |
+| **Sync** | `POST /api/v1/sync/push` | Auth | รับ batch outbox แบบ Idempotent ตาม Hybrid Conflict Policy (Append-Only / State Machine + Conflict Queue / LWW) และแจ้งเตือนผ่าน SSE |
+| **Sync** | `GET /api/v1/sync/pull?cursor=&limit=` | Auth | ดึง Delta จาก `sync_events` เรียงตาม `seq` และอัปเดต `devices.last_pulled_cursor` |
+| **Stream** | `GET /api/v1/sync/stream` | Auth (`Bearer` หรือ `?access_token=`) | Real-Time SSE แยก broadcast channel ตาม `mill_id` ส่ง `connected`, `sync_update`, `resync` และ `heartbeat` ทุก 20 วินาที |
+| **Reports** | `GET /api/v1/dashboard` | `dashboard.view` | สรุปยอดซื้อ/ขายวันนี้ (เขตเวลา `Asia/Bangkok`) และจำนวนรถรอชั่งออก |
+| **Reports** | `GET /api/v1/reports` | `reports.view` | รายงานสรุปตามช่วงวันที่ แยก `by_product`, `by_company`, `by_day` |
+| **Tickets** | `GET /api/v1/tickets`, `GET /api/v1/tickets/{id}` | `buy.view` / `sell.view` / `payments.view` / `reports.view` | ค้นหาและดูใบชั่งน้ำหนักตามสิทธิ์ประเภทบิล |
+| **Payments** | `POST /api/v1/payments/{ticket_id}/pay` | `payments.pay` | บันทึกชำระเงิน ตรวจ State Machine + เขียน `sync_events` และแจ้ง SSE |
+| **Warehouse** | `GET/POST/PUT /api/v1/warehouses`, `/stock-summary`, `/movements` | `warehouse.view` / `warehouse.manage` | จัดการโกดัง ดูยอดคงเหลือ (จัดกลุ่มด้วย `product_id`) และบัญชีสต็อก |
+| **Master** | `GET/POST/PUT /api/v1/master/companies`, `/products` | `companies.*` / `products.*` | จัดการข้อมูลคู่ค้าและสินค้าพร้อมบันทึก `sync_events` |
+| **Settings** | `GET/PUT /api/v1/settings` | Auth / `settings.general` | อ่านและแก้ไขค่าตั้งค่าโรงสี |
+| **Conflicts** | `GET /api/v1/conflicts`, `POST /api/v1/conflicts/{id}/resolve` | `settings.audit` / `settings.general` | ดูและตัดสินรายการขัดแย้ง (`keep_server`, `apply_incoming`, `dismiss`) |
