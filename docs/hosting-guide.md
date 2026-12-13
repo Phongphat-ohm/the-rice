@@ -50,6 +50,7 @@
 ### เมนูจัดการระบบหลังติดตั้ง (Day-2 Operations)
 
 รัน `pnpm host` เพื่อเข้าถึงเมนูจัดการได้ตลอดเวลา:
+- **แก้ไขการตั้งค่าระบบ (Edit Settings)**: แก้เฉพาะจุดได้ทันทีโดยไม่ต้องรัน Wizard ใหม่ทั้งหมด (เช่น สลับ `WEB_WRITE_ENABLED`, เปลี่ยนพอร์ต/โดเมน/HTTP-HTTPS, แก้ `CORS_ORIGINS`, เปลี่ยนฐานข้อมูล, สุ่ม `JWT_SECRET`/`BOOTSTRAP_TOKEN`, เปลี่ยน `LOG_FORMAT`) แล้วบันทึกและรีสตาร์ทบริการทันที
 - **ดูสถานะและตรวจสอบสุขภาพระบบ (Status & Health)**: แสดง `docker compose ps`, ตรวจ `/health` และ `/api/v1/web/config`
 - **ดู Log แบบเรียลไทม์ (View Logs)**: เลือกดูทั้งหมดหรือแยกเฉพาะ `api`, `web`, `postgres`, `caddy`
 - **จัดการบริการ (Start / Stop / Restart / Down)**: เริ่ม, หยุด, รีสตาร์ท หรือปิด Container (ไม่ลบ Volume ฐานข้อมูล)

@@ -3,16 +3,22 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import {
   BACKUPS_DIR,
+  generateSecret,
   getLocalHealthUrl,
   getPublicAccessUrl,
   loadDockerEnv,
+  maskDatabaseUrl,
+  saveDockerEnv,
+  writeCaddyfile,
 } from "./env.mjs";
 import {
   backupDatabase,
+  removeDockerVolume,
   restoreDatabase,
   runCompose,
   waitForHealth,
 } from "./docker.mjs";
+import { promptDatabaseGroup, promptNetworkGroup } from "./wizard.mjs";
 
 function abortIfCancelled(value) {
   if (p.isCancel(value)) {
@@ -359,5 +365,287 @@ export async function updateAndRebuild() {
     spin.stop("อัปเดตและเปิดใช้งานเรียบร้อยแล้ว!");
   } else {
     spin.stop(`Container เริ่มทำงานแล้ว แต่ยังไม่ตอบ /health: ${health.message}`);
+  }
+}
+
+/**
+ * Interactive Edit Settings menu for modifying individual settings after initial setup.
+ */
+export async function editSettingsMenu() {
+  const originalEnv = loadDockerEnv();
+  if (!originalEnv) {
+    p.log.warn("ยังไม่ได้ตั้งค่า Docker (.env.docker) กรุณาเลือกเมนู 'ตั้งค่าและเปิดใช้งานระบบ' ก่อน");
+    return;
+  }
+
+  let draft = { ...originalEnv };
+  let resetLocalVolume = null;
+  let dirty = false;
+
+  while (true) {
+    const summaryLines = [
+      `สิทธิ์หน้าเว็บ (WEB_WRITE_ENABLED) : ${draft.WEB_WRITE_ENABLED === "true" ? "แก้ไขข้อมูลได้ (Read/Write)" : "ดูข้อมูลเท่านั้น (Read-Only)"}`,
+      `โหมดและ URL เข้าใช้งาน             : ${draft.PROXY_MODE === "https" ? "Caddy Auto-HTTPS" : "Nginx HTTP"} (${getPublicAccessUrl(draft)})`,
+      `CORS_ORIGINS                      : ${draft.CORS_ORIGINS || "(เปิดทั้งหมด *)"}`,
+      `ฐานข้อมูล                          : ${
+        draft.DB_MODE === "local"
+          ? `Docker PostgreSQL (db=${draft.POSTGRES_DB}, user=${draft.POSTGRES_USER})`
+          : `External (${maskDatabaseUrl(draft.DATABASE_URL || "")})`
+      }`,
+      `Bootstrap Token                   : ${draft.BOOTSTRAP_TOKEN ? "เปิดใช้งาน" : "ไม่ได้ตั้ง"}`,
+      `Log Format / Level                : ${draft.LOG_FORMAT || "json"} (${draft.RUST_LOG || "the_rice_server=info"})`,
+    ];
+    p.note(summaryLines.join("\n"), dirty ? "การตั้งค่าปัจจุบัน (มีการแก้ไขที่ยังไม่บันทึก)" : "การตั้งค่าปัจจุบัน");
+
+    const choice = await p.select({
+      message: "เลือกหัวข้อที่ต้องการแก้ไข",
+      options: [
+        {
+          value: "web_write",
+          label: "สิทธิ์การใช้งานหน้าเว็บ (Read-Only / Read-Write)",
+          hint: draft.WEB_WRITE_ENABLED === "true" ? "ปัจจุบัน: Read/Write" : "ปัจจุบัน: Read-Only",
+        },
+        {
+          value: "network",
+          label: "โดเมน พอร์ต และโหมด HTTP / HTTPS",
+          hint: getPublicAccessUrl(draft),
+        },
+        {
+          value: "cors",
+          label: "แก้ไข CORS_ORIGINS (โดเมนที่อนุญาตเชื่อมต่อ API)",
+        },
+        {
+          value: "database",
+          label: "ตั้งค่าฐานข้อมูล PostgreSQL (External / Docker DB)",
+          hint: draft.DB_MODE === "local" ? "Docker DB" : "External DB",
+        },
+        {
+          value: "security",
+          label: "ความปลอดภัย (JWT Secret / Bootstrap Token / Token TTL)",
+        },
+        {
+          value: "logging",
+          label: "รูปแบบ Log (LOG_FORMAT / RUST_LOG)",
+          hint: draft.LOG_FORMAT || "json",
+        },
+        {
+          value: "save",
+          label: dirty
+            ? "บันทึกและรีสตาร์ทบริการเพื่อให้ค่าใหม่มีผล (Save & Apply)"
+            : "รีสตาร์ทบริการด้วยค่าปัจจุบัน (Apply)",
+        },
+        {
+          value: "back",
+          label: dirty ? "ยกเลิกการแก้ไขและกลับเมนูหลัก" : "กลับเมนูหลัก",
+        },
+      ],
+    });
+
+    if (p.isCancel(choice) || choice === "back") {
+      if (dirty) {
+        const discard = await p.confirm({
+          message: "มีการแก้ไขที่ยังไม่บันทึก ต้องการยกเลิกและกลับเมนูหลักใช่หรือไม่?",
+          initialValue: false,
+        });
+        if (p.isCancel(discard) || !discard) continue;
+      }
+      return;
+    }
+
+    if (choice === "web_write") {
+      const nextWrite = await p.select({
+        message: "เลือกสิทธิ์การใช้งานผ่านหน้าเว็บ (Web View)",
+        options: [
+          {
+            value: "false",
+            label: "ดูข้อมูลและรายงานเท่านั้น (Read-Only)",
+          },
+          {
+            value: "true",
+            label: "อนุญาตแก้ไขข้อมูลผ่านหน้าเว็บได้ (Read/Write: การเงิน, สินค้า, คู่ค้า, โกดัง, ตั้งค่า)",
+          },
+        ],
+        initialValue: draft.WEB_WRITE_ENABLED === "true" ? "true" : "false",
+      });
+      if (!p.isCancel(nextWrite)) {
+        draft.WEB_WRITE_ENABLED = nextWrite;
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "network") {
+      const netCfg = await promptNetworkGroup(draft);
+      if (netCfg) {
+        draft = { ...draft, ...netCfg };
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "cors") {
+      const nextCors = await p.text({
+        message: "ระบุ CORS_ORIGINS คั่นด้วยเครื่องหมายจุลภาค (เว้นว่างเพื่ออนุญาตทุกโดเมน *)",
+        placeholder: "เช่น https://app.yourmill.com,http://localhost:8080",
+        initialValue: draft.CORS_ORIGINS || "",
+      });
+      if (!p.isCancel(nextCors)) {
+        draft.CORS_ORIGINS = (nextCors || "").trim();
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "database") {
+      const dbCfg = await promptDatabaseGroup(draft);
+      if (dbCfg) {
+        resetLocalVolume = dbCfg.__resetLocalVolume || null;
+        const { __resetLocalVolume: _ignored, ...cleanDb } = dbCfg;
+        draft = { ...draft, ...cleanDb };
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "security") {
+      const secAction = await p.select({
+        message: "เลือกค่าความปลอดภัยที่ต้องการแก้ไข",
+        options: [
+          { value: "bootstrap", label: "ตั้งค่า / สุ่มใหม่ / ปิด Bootstrap Token" },
+          { value: "jwt", label: "สุ่ม JWT_SECRET ใหม่ (ผู้ใช้ที่ล็อกอินอยู่จะต้องเข้าสู่ระบบใหม่)" },
+          { value: "ttl", label: "แก้ไขอายุ Token (Access TTL / Refresh Days)" },
+          { value: "back", label: "ย้อนกลับ" },
+        ],
+      });
+      if (p.isCancel(secAction) || secAction === "back") continue;
+
+      if (secAction === "bootstrap") {
+        const mode = await p.select({
+          message: "จัดการ BOOTSTRAP_TOKEN",
+          options: [
+            { value: "auto", label: "สุ่ม Token ใหม่ (32 ตัวอักษร)" },
+            { value: "custom", label: "กำหนด Token เอง" },
+            { value: "disable", label: "ปิดการใช้งาน (เว้นว่าง)" },
+          ],
+        });
+        if (p.isCancel(mode)) continue;
+        if (mode === "auto") {
+          draft.BOOTSTRAP_TOKEN = generateSecret(32);
+          dirty = true;
+          p.log.info("สุ่ม BOOTSTRAP_TOKEN ใหม่แล้ว");
+        } else if (mode === "custom") {
+          const val = await p.text({
+            message: "กรอก BOOTSTRAP_TOKEN",
+            validate: (v) => (!v || v.trim().length < 8 ? "ควรมีอย่างน้อย 8 ตัวอักษร" : undefined),
+          });
+          if (!p.isCancel(val)) {
+            draft.BOOTSTRAP_TOKEN = val.trim();
+            dirty = true;
+          }
+        } else {
+          draft.BOOTSTRAP_TOKEN = "";
+          dirty = true;
+        }
+      } else if (secAction === "jwt") {
+        const ok = await p.confirm({
+          message: "ยืนยันสุ่ม JWT_SECRET ใหม่? (ทุกเครื่องที่เชื่อมต่ออยู่จะต้องรีเฟรช/ล็อกอินใหม่)",
+          initialValue: false,
+        });
+        if (!p.isCancel(ok) && ok) {
+          draft.JWT_SECRET = generateSecret(48);
+          dirty = true;
+          p.log.info("สุ่ม JWT_SECRET ใหม่ (48 ตัวอักษร) แล้ว");
+        }
+      } else if (secAction === "ttl") {
+        const accessTtl = await p.text({
+          message: "ACCESS_TOKEN_TTL_SECS (วินาที, ขั้นต่ำ 60)",
+          initialValue: draft.ACCESS_TOKEN_TTL_SECS || "900",
+          validate: (v) => (Number(v) < 60 || !Number.isInteger(Number(v)) ? "ต้องเป็นจำนวนเต็ม >= 60" : undefined),
+        });
+        if (p.isCancel(accessTtl)) continue;
+        const refreshDays = await p.text({
+          message: "REFRESH_TOKEN_TTL_DAYS (วัน, ขั้นต่ำ 1)",
+          initialValue: draft.REFRESH_TOKEN_TTL_DAYS || "30",
+          validate: (v) => (Number(v) < 1 || !Number.isInteger(Number(v)) ? "ต้องเป็นจำนวนเต็ม >= 1" : undefined),
+        });
+        if (p.isCancel(refreshDays)) continue;
+        draft.ACCESS_TOKEN_TTL_SECS = accessTtl.trim();
+        draft.REFRESH_TOKEN_TTL_DAYS = refreshDays.trim();
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "logging") {
+      const fmt = await p.select({
+        message: "รูปแบบ Log (LOG_FORMAT)",
+        options: [
+          { value: "json", label: "json (แนะนำสำหรับ Docker / Production)" },
+          { value: "pretty", label: "pretty (อ่านง่ายใน Terminal)" },
+        ],
+        initialValue: draft.LOG_FORMAT || "json",
+      });
+      if (p.isCancel(fmt)) continue;
+
+      const rustLog = await p.text({
+        message: "ระดับ Log (RUST_LOG)",
+        initialValue: draft.RUST_LOG || "the_rice_server=info,tower_http=info",
+      });
+      if (p.isCancel(rustLog)) continue;
+
+      draft.LOG_FORMAT = fmt;
+      draft.RUST_LOG = (rustLog || "the_rice_server=info,tower_http=info").trim();
+      dirty = true;
+      continue;
+    }
+
+    if (choice === "save") {
+      // Save .env.docker & Caddyfile if needed, then apply via docker compose up -d
+      const modeChanged =
+        originalEnv.PROXY_MODE !== draft.PROXY_MODE || originalEnv.DB_MODE !== draft.DB_MODE;
+
+      if (modeChanged || resetLocalVolume) {
+        p.log.step("กำลังหยุดบริการเดิมเพื่อสลับโหมด/รีเซ็ตตามการตั้งค่าใหม่...");
+        await runCompose(originalEnv, ["down"], { inheritStdio: false });
+      }
+      if (resetLocalVolume) {
+        const rmRes = removeDockerVolume(resetLocalVolume);
+        if (rmRes.ok) {
+          p.log.success(`ลบ Volume ${resetLocalVolume} เรียบร้อยแล้ว`);
+        } else {
+          p.log.warn(`ไม่สามารถลบ Volume ${resetLocalVolume}: ${rmRes.message}`);
+        }
+      }
+
+      saveDockerEnv(draft);
+      p.log.success("บันทึกไฟล์ .env.docker เรียบร้อยแล้ว");
+
+      if (draft.PROXY_MODE === "https" && draft.PUBLIC_DOMAIN) {
+        const caddyPath = writeCaddyfile(draft.PUBLIC_DOMAIN, draft.CADDY_EMAIL || "");
+        p.log.success(`อัปเดตไฟล์ Caddyfile แล้วที่ ${caddyPath}`);
+      }
+
+      p.log.step("กำลังรีสตาร์ทบริการ Docker ด้วยการตั้งค่าใหม่...");
+      const upRes = await runCompose(draft, ["up", "-d", "--force-recreate"], { inheritStdio: true });
+      if (!upRes.ok) {
+        p.log.error(`ไม่สามารถเปิดบริการได้ (exit code ${upRes.code})`);
+        const apiLogs = await runCompose(draft, ["logs", "--tail=25", "api"], { inheritStdio: false });
+        if (apiLogs.stdout.trim() || apiLogs.stderr.trim()) {
+          p.note((apiLogs.stdout || apiLogs.stderr).trim(), "Log ล่าสุดของ therice-api");
+        }
+        return;
+      }
+
+      const healthUrl = getLocalHealthUrl(draft);
+      const spin = p.spinner();
+      spin.start(`รอตรวจสอบสุขภาพเซิร์ฟเวอร์ (${healthUrl})...`);
+      const health = await waitForHealth(healthUrl, 60000, 2000);
+      if (health.ok) {
+        spin.stop(`บันทึกและเปิดใช้งานการตั้งค่าใหม่สำเร็จ! (${getPublicAccessUrl(draft)})`);
+      } else {
+        spin.stop(`Container เริ่มทำงานแล้ว แต่ยังไม่ตอบ /health: ${health.message}`);
+      }
+      return;
+    }
   }
 }

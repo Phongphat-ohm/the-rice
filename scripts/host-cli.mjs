@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import * as p from "@clack/prompts";
-import { checkDockerReady } from "./host-cli/docker.mjs";
+import {
+  runSystemPreflight,
+  tryStartDockerDesktop,
+  waitForDockerDaemon,
+} from "./host-cli/docker.mjs";
 import { getPublicAccessUrl, loadDockerEnv } from "./host-cli/env.mjs";
 import {
   backupRestoreMenu,
+  editSettingsMenu,
   manageServicesMenu,
   runBootstrapMill,
   showStatusAndHealth,
@@ -12,16 +17,77 @@ import {
 } from "./host-cli/operations.mjs";
 import { runSetupWizard } from "./host-cli/wizard.mjs";
 
+function formatPreflightNote(checks) {
+  return checks
+    .map((c) => {
+      const icon = c.ok ? "[✓]" : "[✗]";
+      const line = `${icon} ${c.label.padEnd(18, " ")} : ${c.detail}`;
+      return c.fix ? `${line}\n    → แนวทางแก้ไข: ${c.fix}` : line;
+    })
+    .join("\n");
+}
+
+async function ensureSystemReady() {
+  while (true) {
+    const pre = runSystemPreflight();
+    p.note(formatPreflightNote(pre.checks), "ตรวจสอบความพร้อมของระบบ (System Pre-Flight)");
+
+    if (pre.ok) {
+      return true;
+    }
+
+    const canAutoStartDocker =
+      pre.hasDockerCli &&
+      !pre.daemonRunning &&
+      (process.platform === "win32" || process.platform === "darwin");
+
+    const options = [];
+    if (canAutoStartDocker) {
+      options.push({
+        value: "start_docker",
+        label: "เปิด Docker Desktop อัตโนมัติและรอให้พร้อมทำงาน",
+      });
+    }
+    options.push(
+      { value: "retry", label: "ตรวจสอบความพร้อมอีกครั้ง (Retry)" },
+      { value: "exit", label: "ออกจากโปรแกรม" }
+    );
+
+    const choice = await p.select({
+      message: "ระบบยังไม่พร้อมใช้งาน ต้องการดำเนินการอย่างไร?",
+      options,
+    });
+
+    if (p.isCancel(choice) || choice === "exit") {
+      p.outro("กรุณาแก้ไขรายการที่ไม่ผ่านแล้วรัน `pnpm host` ใหม่อีกครั้ง");
+      return false;
+    }
+
+    if (choice === "start_docker") {
+      const started = tryStartDockerDesktop();
+      if (!started.ok) {
+        p.log.error(started.message);
+        continue;
+      }
+      const spin = p.spinner();
+      spin.start(`${started.message} — กำลังรอ Docker Daemon พร้อมทำงาน (สูงสุด 45 วินาที)...`);
+      const ready = await waitForDockerDaemon(45000, 2000);
+      if (ready) {
+        spin.stop("Docker Daemon พร้อมทำงานแล้ว!");
+      } else {
+        spin.stop("Docker Desktop ยังเปิดไม่เสร็จ — กด 'ตรวจสอบความพร้อมอีกครั้ง' เมื่อพร้อม");
+      }
+    }
+  }
+}
+
 async function main() {
   p.intro("The Rice — Docker Server & Web Host Manager");
 
-  const docker = checkDockerReady();
-  if (!docker.ok) {
-    p.log.error(docker.reason);
-    p.outro("กรุณาตรวจสอบ Docker แล้วรัน `pnpm host` ใหม่อีกครั้ง");
+  const ready = await ensureSystemReady();
+  if (!ready) {
     process.exit(1);
   }
-  p.log.info(`ตรวจพบ ${docker.dockerVersion} | ${docker.composeVersion}`);
 
   while (true) {
     const env = loadDockerEnv();
@@ -35,8 +101,17 @@ async function main() {
         {
           value: "setup",
           label: "ตั้งค่าและเปิดใช้งานระบบ (Setup & Deploy)",
-          hint: env ? "แก้ไขค่าเดิมและ Deploy ใหม่" : "เริ่มต้นที่นี่",
+          hint: env ? "ตั้งค่าใหม่ทั้งหมดและ Build ใหม่" : "เริ่มต้นที่นี่",
         },
+        ...(env
+          ? [
+              {
+                value: "edit_settings",
+                label: "แก้ไขการตั้งค่าระบบ (Edit Settings)",
+                hint: "แก้เฉพาะจุด เช่น Web Write, พอร์ต, โดเมน, DB, Log แล้วรีสตาร์ททันที",
+              },
+            ]
+          : []),
         {
           value: "status",
           label: "ดูสถานะและตรวจสอบสุขภาพระบบ (Status & Health)",
@@ -77,6 +152,9 @@ async function main() {
     switch (action) {
       case "setup":
         await runSetupWizard();
+        break;
+      case "edit_settings":
+        await editSettingsMenu();
         break;
       case "status":
         await showStatusAndHealth();

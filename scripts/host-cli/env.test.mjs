@@ -12,7 +12,7 @@ import {
   rewriteDatabaseUrlForDocker,
   serializeEnvFile,
 } from "./env.mjs";
-import { buildComposeArgs } from "./docker.mjs";
+import { buildComposeArgs, checkPortAvailable, runSystemPreflight } from "./docker.mjs";
 
 test("buildDatabaseUrl encodes special characters in credentials", () => {
   const url = buildDatabaseUrl({
@@ -113,4 +113,26 @@ test("buildComposeArgs selects overlays and profiles correctly", () => {
   assert.ok(!extHttps.includes("deploy/docker-compose.local-db.yml"));
   assert.ok(!extHttps.includes("local-db"));
   assert.ok(extHttps.includes("https"));
+});
+
+test("runSystemPreflight returns structured checks including node and project_files", () => {
+  const pre = runSystemPreflight();
+  assert.equal(Array.isArray(pre.checks), true);
+  const keys = pre.checks.map((c) => c.key);
+  assert.deepEqual(keys, [
+    "node",
+    "docker_cli",
+    "docker_compose",
+    "docker_daemon",
+    "project_files",
+  ]);
+  const nodeCheck = pre.checks.find((c) => c.key === "node");
+  const filesCheck = pre.checks.find((c) => c.key === "project_files");
+  assert.equal(nodeCheck.ok, true);
+  assert.equal(filesCheck.ok, true);
+});
+
+test("checkPortAvailable resolves cleanly on ephemeral port 0", async () => {
+  const res = await checkPortAvailable(0);
+  assert.equal(res.available, true);
 });

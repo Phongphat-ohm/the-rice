@@ -31,7 +31,7 @@ function isCancelled(value) {
 /**
  * Group 1: Configure PostgreSQL (External with live test + retry loop, or Docker Postgres 16).
  */
-async function promptDatabaseGroup(existingEnv) {
+export async function promptDatabaseGroup(existingEnv) {
   p.log.step("กลุ่มที่ 1/4: ตั้งค่าฐานข้อมูล PostgreSQL");
 
   let dbChoice = await p.select({
@@ -312,7 +312,7 @@ async function promptDatabaseGroup(existingEnv) {
 /**
  * Group 2: Domain, HTTP/HTTPS proxy mode, and port.
  */
-async function promptNetworkGroup(existingEnv) {
+export async function promptNetworkGroup(existingEnv) {
   p.log.step("กลุ่มที่ 2/4: ตั้งค่าโดเมนและพอร์ตการเข้าถึง");
 
   const rawDomain = await p.text({
