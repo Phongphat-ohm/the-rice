@@ -10,6 +10,7 @@ import {
   backupRestoreMenu,
   editSettingsMenu,
   manageServicesMenu,
+  printStationOnboardingCard,
   runBootstrapMill,
   showStatusAndHealth,
   updateAndRebuild,
@@ -108,7 +109,12 @@ async function main() {
               {
                 value: "edit_settings",
                 label: "แก้ไขการตั้งค่าระบบ (Edit Settings)",
-                hint: "แก้เฉพาะจุด เช่น Web Write, พอร์ต, โดเมน, DB, Log แล้วรีสตาร์ททันที",
+                hint: "แก้เฉพาะจุด เช่น Web Write, พอร์ต, โดเมน/Tunnel, DB, Auto Backup",
+              },
+              {
+                value: "station_card",
+                label: "ข้อมูลเชื่อมต่อเครื่องชั่ง (Station Onboarding Card)",
+                hint: "แสดง URL, LAN IP และวิธีเชื่อมต่อเครื่องชั่ง Desktop",
               },
             ]
           : []),
@@ -156,6 +162,11 @@ async function main() {
       case "edit_settings":
         await editSettingsMenu();
         break;
+      case "station_card": {
+        const currentEnv = loadDockerEnv();
+        if (currentEnv) printStationOnboardingCard(currentEnv);
+        break;
+      }
       case "status":
         await showStatusAndHealth();
         break;

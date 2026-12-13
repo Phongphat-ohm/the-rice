@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import zlib from "node:zlib";
 import { ENV_DOCKER_PATH, PROJECT_ROOT } from "./env.mjs";
 
 const REQUIRED_DOCKER_FILES = [
@@ -11,7 +12,9 @@ const REQUIRED_DOCKER_FILES = [
   "deploy/nginx/default.conf",
   "deploy/docker-compose.http.yml",
   "deploy/docker-compose.local-db.yml",
+  "deploy/docker-compose.build.yml",
   "deploy/caddy/Caddyfile.template",
+  "deploy/scripts/auto-backup.sh",
 ];
 
 /**
@@ -20,8 +23,13 @@ const REQUIRED_DOCKER_FILES = [
 export function buildComposeArgs(config, extraArgs = []) {
   const dbMode = config?.DB_MODE || "local";
   const proxyMode = config?.PROXY_MODE || "http";
+  const imageSource = config?.IMAGE_SOURCE || "build";
+  const autoBackup = config?.AUTO_BACKUP_ENABLED === "true";
 
   const args = ["compose", "-f", "docker-compose.yml"];
+  if (imageSource === "build") {
+    args.push("-f", "deploy/docker-compose.build.yml");
+  }
   if (proxyMode === "http") {
     args.push("-f", "deploy/docker-compose.http.yml");
   }
@@ -36,6 +44,12 @@ export function buildComposeArgs(config, extraArgs = []) {
   }
   if (proxyMode === "https") {
     args.push("--profile", "https");
+  }
+  if (proxyMode === "tunnel") {
+    args.push("--profile", "tunnel");
+  }
+  if (autoBackup) {
+    args.push("--profile", "auto-backup");
   }
   args.push(...extraArgs);
   return args;
@@ -468,7 +482,11 @@ export function restoreDatabase(config, inputFilePath) {
     });
 
     let stderr = "";
-    inStream.pipe(child.stdin);
+    if (inputFilePath.endsWith(".gz")) {
+      inStream.pipe(zlib.createGunzip()).pipe(child.stdin);
+    } else {
+      inStream.pipe(child.stdin);
+    }
     child.stderr.on("data", (c) => {
       stderr += c.toString("utf8");
     });

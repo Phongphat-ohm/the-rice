@@ -145,11 +145,18 @@ the-rice/
    pnpm tauri build
    ```
 
-4. **Host Server & Web View บน Docker ผ่าน Interactive CLI (แนะนำสำหรับ Self-Host)**
-   ```powershell
-   pnpm host      # เมนูถาม-ตอบตั้งค่า DB (ทดสอบเชื่อมต่อ/สร้าง Postgres ใน Docker), Domain/HTTP/HTTPS, Bootstrap และ Backup/Restore
+4. **Host Server & Web View บน Docker แบบ One-Stop Service (แนะนำ)**
+   ```bash
+   # เครื่องเปล่า Linux VPS (คำสั่งเดียวติดตั้ง Docker/Node/pnpm และเปิดเมนู):
+   curl -fsSL https://raw.githubusercontent.com/Phongphat-ohm/the-rice/main/deploy/install.sh | bash
+
+   # เครื่องเปล่า Windows (PowerShell):
+   irm https://raw.githubusercontent.com/Phongphat-ohm/the-rice/main/deploy/install.ps1 | iex
+
+   # หรือรันจากในโฟลเดอร์โปรเจกต์โดยตรง:
+   pnpm host
    ```
-   ดูรายละเอียดครบทุกวิธีที่ [docs/hosting-guide.md](./docs/hosting-guide.md)
+   ดูรายละเอียดครบทุกวิธี (GHCR Pre-built, DNS Auto-Check + Caddy HTTPS, Cloudflare Tunnel, Auto Daily Backup) ที่ [docs/hosting-guide.md](./docs/hosting-guide.md)
 
 5. **รัน Cloud API Server (โหมดพัฒนา / Production)**
    ```powershell

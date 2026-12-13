@@ -13,6 +13,7 @@ import {
   serializeEnvFile,
 } from "./env.mjs";
 import { buildComposeArgs, checkPortAvailable, runSystemPreflight } from "./docker.mjs";
+import { getLanIps } from "./network.mjs";
 
 test("buildDatabaseUrl encodes special characters in credentials", () => {
   const url = buildDatabaseUrl({
@@ -96,23 +97,44 @@ test("getPublicAccessUrl and getLocalHealthUrl handle HTTP/HTTPS and localhost/d
     "https://mill.example.com"
   );
   assert.equal(
+    getPublicAccessUrl({ PROXY_MODE: "tunnel", PUBLIC_DOMAIN: "tunnel.example.com", HOST_PORT: "443" }),
+    "https://tunnel.example.com"
+  );
+  assert.equal(
     getLocalHealthUrl({ PROXY_MODE: "http", HOST_PORT: "9000" }),
     "http://127.0.0.1:9000/health"
   );
 });
 
 test("buildComposeArgs selects overlays and profiles correctly", () => {
-  const localHttp = buildComposeArgs({ DB_MODE: "local", PROXY_MODE: "http" }, ["up", "-d"]);
-  assert.ok(localHttp.includes("deploy/docker-compose.http.yml"));
-  assert.ok(localHttp.includes("deploy/docker-compose.local-db.yml"));
-  assert.ok(localHttp.includes("local-db"));
-  assert.ok(!localHttp.includes("https"));
+  const localHttpBuild = buildComposeArgs(
+    { DB_MODE: "local", PROXY_MODE: "http", IMAGE_SOURCE: "build", AUTO_BACKUP_ENABLED: "true" },
+    ["up", "-d"]
+  );
+  assert.ok(localHttpBuild.includes("deploy/docker-compose.build.yml"));
+  assert.ok(localHttpBuild.includes("deploy/docker-compose.http.yml"));
+  assert.ok(localHttpBuild.includes("deploy/docker-compose.local-db.yml"));
+  assert.ok(localHttpBuild.includes("local-db"));
+  assert.ok(localHttpBuild.includes("auto-backup"));
+  assert.ok(!localHttpBuild.includes("https"));
 
-  const extHttps = buildComposeArgs({ DB_MODE: "external", PROXY_MODE: "https" }, ["up", "-d"]);
-  assert.ok(!extHttps.includes("deploy/docker-compose.http.yml"));
-  assert.ok(!extHttps.includes("deploy/docker-compose.local-db.yml"));
-  assert.ok(!extHttps.includes("local-db"));
-  assert.ok(extHttps.includes("https"));
+  const extTunnelPrebuilt = buildComposeArgs(
+    { DB_MODE: "external", PROXY_MODE: "tunnel", IMAGE_SOURCE: "prebuilt", AUTO_BACKUP_ENABLED: "false" },
+    ["up", "-d"]
+  );
+  assert.ok(!extTunnelPrebuilt.includes("deploy/docker-compose.build.yml"));
+  assert.ok(!extTunnelPrebuilt.includes("deploy/docker-compose.http.yml"));
+  assert.ok(!extTunnelPrebuilt.includes("deploy/docker-compose.local-db.yml"));
+  assert.ok(extTunnelPrebuilt.includes("tunnel"));
+  assert.ok(!extTunnelPrebuilt.includes("auto-backup"));
+});
+
+test("getLanIps returns an array of IPv4 strings", () => {
+  const ips = getLanIps();
+  assert.equal(Array.isArray(ips), true);
+  for (const ip of ips) {
+    assert.match(ip, /^\d{1,3}(\.\d{1,3}){3}$/);
+  }
 });
 
 test("runSystemPreflight returns structured checks including node and project_files", () => {

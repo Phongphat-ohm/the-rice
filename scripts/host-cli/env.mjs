@@ -166,7 +166,7 @@ export function getPublicAccessUrl(env) {
   const mode = env.PROXY_MODE || "http";
   const domain = (env.PUBLIC_DOMAIN || "").trim();
   const port = (env.HOST_PORT || "8080").trim();
-  if (mode === "https" && domain) {
+  if ((mode === "https" || mode === "tunnel") && domain) {
     return `https://${domain}`;
   }
   if (domain) {
@@ -181,7 +181,7 @@ export function getPublicAccessUrl(env) {
 export function getLocalHealthUrl(env) {
   const mode = env.PROXY_MODE || "http";
   const port = (env.HOST_PORT || "8080").trim();
-  if (mode === "https") {
+  if (mode === "https" || mode === "tunnel") {
     const domain = (env.PUBLIC_DOMAIN || "").trim();
     return domain ? `https://${domain}/health` : "http://127.0.0.1:80/health";
   }

@@ -1,13 +1,11 @@
 # =============================================================================
-# The Rice — Self-Hosted Docker Compose Stack (API + Web UI + Optional Postgres/Caddy)
+# The Rice — Self-Hosted Docker Compose Stack (One-Stop Service)
 # Managed interactively via: pnpm host
 # =============================================================================
 
 services:
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: "${API_IMAGE:-ghcr.io/phongphat-ohm/the-rice-api:latest}"
     container_name: therice-api
     restart: unless-stopped
     env_file:
@@ -29,9 +27,7 @@ services:
       retries: 5
 
   web:
-    build:
-      context: .
-      dockerfile: Dockerfile.web
+    image: "${WEB_IMAGE:-ghcr.io/phongphat-ohm/the-rice-web:latest}"
     container_name: therice-web
     restart: unless-stopped
     depends_on:
@@ -84,6 +80,35 @@ services:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - therice_caddy_data:/data
       - therice_caddy_config:/config
+    networks:
+      - therice
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: therice-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
+    networks:
+      - therice
+
+  db-backup:
+    image: postgres:16-alpine
+    container_name: therice-db-backup
+    profiles: ["auto-backup"]
+    restart: unless-stopped
+    env_file:
+      - path: .env.docker
+        required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deploy/backups:/backups
+      - ./deploy/scripts/auto-backup.sh:/usr/local/bin/auto-backup.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/auto-backup.sh"]
     networks:
       - therice
 

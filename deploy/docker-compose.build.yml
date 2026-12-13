@@ -1,0 +1,10 @@
+# Overlay for building Docker images locally from source (IMAGE_SOURCE=build)
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web

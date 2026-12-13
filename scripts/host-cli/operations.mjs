@@ -18,7 +18,13 @@ import {
   runCompose,
   waitForHealth,
 } from "./docker.mjs";
-import { promptDatabaseGroup, promptNetworkGroup } from "./wizard.mjs";
+import {
+  promptAutoBackupGroup,
+  promptDatabaseGroup,
+  promptImageSourceGroup,
+  promptNetworkGroup,
+} from "./wizard.mjs";
+import { getLanIps } from "./network.mjs";
 
 function abortIfCancelled(value) {
   if (p.isCancel(value)) {
@@ -198,6 +204,12 @@ export async function viewLogsMenu() {
   if (env.PROXY_MODE === "https") {
     options.push({ value: "caddy", label: "Caddy Auto-HTTPS (caddy)" });
   }
+  if (env.PROXY_MODE === "tunnel") {
+    options.push({ value: "cloudflared", label: "Cloudflare Tunnel (cloudflared)" });
+  }
+  if (env.AUTO_BACKUP_ENABLED === "true") {
+    options.push({ value: "db-backup", label: "Auto Daily Backup (db-backup)" });
+  }
 
   const target = await p.select({
     message: "เลือกบริการที่ต้องการดู Log (กด Ctrl+C เพื่อหยุดดู)",
@@ -299,12 +311,12 @@ export async function backupRestoreMenu() {
   }
   const files = fs
     .readdirSync(BACKUPS_DIR)
-    .filter((f) => f.endsWith(".sql"))
+    .filter((f) => f.endsWith(".sql") || f.endsWith(".sql.gz"))
     .sort()
     .reverse();
 
   if (files.length === 0) {
-    p.log.warn("ไม่พบไฟล์สำรอง .sql ใน deploy/backups/");
+    p.log.warn("ไม่พบไฟล์สำรอง .sql หรือ .sql.gz ใน deploy/backups/");
     return;
   }
 
@@ -344,16 +356,30 @@ export async function updateAndRebuild() {
     return;
   }
 
+  const isPrebuilt = env.IMAGE_SOURCE === "prebuilt";
   const ok = await p.confirm({
-    message: "ต้องการ Build Docker Image ใหม่ (API + Web UI) และรีสตาร์ทบริการตอนนี้หรือไม่?",
+    message: isPrebuilt
+      ? "ต้องการดึง Image เวอร์ชันล่าสุดจาก GHCR และรีสตาร์ทบริการตอนนี้หรือไม่?"
+      : "ต้องการ Build Docker Image ใหม่ (API + Web UI) และรีสตาร์ทบริการตอนนี้หรือไม่?",
     initialValue: true,
   });
   if (abortIfCancelled(ok) || !ok) return;
 
-  p.log.step("กำลัง Build และเริ่มบริการใหม่...");
-  const res = await runCompose(env, ["up", "-d", "--build"], { inheritStdio: true });
+  let res;
+  if (isPrebuilt) {
+    p.log.step("กำลังดึง Image ล่าสุดจาก GHCR...");
+    const pullRes = await runCompose(env, ["pull"], { inheritStdio: true });
+    if (!pullRes.ok) {
+      p.log.error(`ดึง Image ไม่สำเร็จ (exit code ${pullRes.code})`);
+      return;
+    }
+    res = await runCompose(env, ["up", "-d"], { inheritStdio: true });
+  } else {
+    p.log.step("กำลัง Build และเริ่มบริการใหม่...");
+    res = await runCompose(env, ["up", "-d", "--build"], { inheritStdio: true });
+  }
   if (!res.ok) {
-    p.log.error(`Build/Deploy ไม่สำเร็จ (exit code ${res.code})`);
+    p.log.error(`Update/Deploy ไม่สำเร็จ (exit code ${res.code})`);
     return;
   }
 
@@ -366,6 +392,40 @@ export async function updateAndRebuild() {
   } else {
     spin.stop(`Container เริ่มทำงานแล้ว แต่ยังไม่ตอบ /health: ${health.message}`);
   }
+}
+
+/**
+ * Print a ready-to-use Station Onboarding Card for connecting Desktop weighing stations & Web browsers.
+ */
+export function printStationOnboardingCard(env) {
+  const publicUrl = getPublicAccessUrl(env);
+  const lanUrls =
+    env.PROXY_MODE === "http"
+      ? getLanIps().map((ip) =>
+          (env.HOST_PORT || "8080") === "80" ? `http://${ip}` : `http://${ip}:${env.HOST_PORT || "8080"}`
+        )
+      : [];
+
+  const lines = [
+    `Web View URL       : ${publicUrl}`,
+    `Desktop Sync URL   : ${publicUrl}`,
+    ...(lanUrls.length > 0 ? [`LAN URLs (วงแลน)    : ${lanUrls.join(" , ")}`] : []),
+    `Health Check       : ${publicUrl}/health`,
+    `สิทธิ์หน้าเว็บ       : ${env.WEB_WRITE_ENABLED === "true" ? "Read/Write" : "Read-Only"}`,
+    `Auto Daily Backup  : ${
+      env.AUTO_BACKUP_ENABLED === "true"
+        ? `เปิด (เก็บ ${env.BACKUP_RETENTION_DAYS || "14"} วัน ใน deploy/backups/)`
+        : "ปิด"
+    }`,
+    "",
+    "วิธีเชื่อมต่อเครื่องชั่ง Desktop (The Rice):",
+    "  1. เปิดโปรแกรม The Rice ครั้งแรก -> เลือก 'เชื่อมต่อแบบออนไลน์ (Online Sync)'",
+    `  2. กรอก Server URL: ${lanUrls[0] || publicUrl}`,
+    "  3. ตั้ง Station Code ไม่ซ้ำกันในแต่ละเครื่อง (เช่น S1, S2, S3)",
+    "  4. ล็อกอินด้วยบัญชี Super Admin -> ระบบจะดึงการตั้งค่าและข้อมูลทั้งหมดให้อัตโนมัติ",
+  ];
+
+  p.note(lines.join("\n"), "Station Onboarding Card (พร้อมใช้งาน)");
 }
 
 /**
@@ -385,12 +445,24 @@ export async function editSettingsMenu() {
   while (true) {
     const summaryLines = [
       `สิทธิ์หน้าเว็บ (WEB_WRITE_ENABLED) : ${draft.WEB_WRITE_ENABLED === "true" ? "แก้ไขข้อมูลได้ (Read/Write)" : "ดูข้อมูลเท่านั้น (Read-Only)"}`,
-      `โหมดและ URL เข้าใช้งาน             : ${draft.PROXY_MODE === "https" ? "Caddy Auto-HTTPS" : "Nginx HTTP"} (${getPublicAccessUrl(draft)})`,
+      `แหล่ง Image (IMAGE_SOURCE)        : ${draft.IMAGE_SOURCE === "prebuilt" ? "GHCR Pre-built" : "Local Build"}`,
+      `โหมดและ URL เข้าใช้งาน             : ${
+        draft.PROXY_MODE === "https"
+          ? "Caddy Auto-HTTPS"
+          : draft.PROXY_MODE === "tunnel"
+          ? "Cloudflare Tunnel"
+          : "Nginx HTTP"
+      } (${getPublicAccessUrl(draft)})`,
       `CORS_ORIGINS                      : ${draft.CORS_ORIGINS || "(เปิดทั้งหมด *)"}`,
       `ฐานข้อมูล                          : ${
         draft.DB_MODE === "local"
           ? `Docker PostgreSQL (db=${draft.POSTGRES_DB}, user=${draft.POSTGRES_USER})`
           : `External (${maskDatabaseUrl(draft.DATABASE_URL || "")})`
+      }`,
+      `Auto Daily Backup                 : ${
+        draft.AUTO_BACKUP_ENABLED === "true"
+          ? `เปิด (เก็บ ${draft.BACKUP_RETENTION_DAYS || "14"} วัน)`
+          : "ปิด"
       }`,
       `Bootstrap Token                   : ${draft.BOOTSTRAP_TOKEN ? "เปิดใช้งาน" : "ไม่ได้ตั้ง"}`,
       `Log Format / Level                : ${draft.LOG_FORMAT || "json"} (${draft.RUST_LOG || "the_rice_server=info"})`,
@@ -418,6 +490,16 @@ export async function editSettingsMenu() {
           value: "database",
           label: "ตั้งค่าฐานข้อมูล PostgreSQL (External / Docker DB)",
           hint: draft.DB_MODE === "local" ? "Docker DB" : "External DB",
+        },
+        {
+          value: "auto_backup",
+          label: "ระบบสำรองฐานข้อมูลอัตโนมัติรายวัน (Auto Daily Backup)",
+          hint: draft.AUTO_BACKUP_ENABLED === "true" ? `เปิด (${draft.BACKUP_RETENTION_DAYS || "14"} วัน)` : "ปิด",
+        },
+        {
+          value: "image_source",
+          label: "แหล่ง Docker Image (GHCR Pre-built / Local Build)",
+          hint: draft.IMAGE_SOURCE === "prebuilt" ? "GHCR" : "Local Build",
         },
         {
           value: "security",
@@ -502,6 +584,24 @@ export async function editSettingsMenu() {
         resetLocalVolume = dbCfg.__resetLocalVolume || null;
         const { __resetLocalVolume: _ignored, ...cleanDb } = dbCfg;
         draft = { ...draft, ...cleanDb };
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "auto_backup") {
+      const bCfg = await promptAutoBackupGroup(draft);
+      if (bCfg) {
+        draft = { ...draft, ...bCfg };
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (choice === "image_source") {
+      const iCfg = await promptImageSourceGroup(draft);
+      if (iCfg) {
+        draft = { ...draft, ...iCfg };
         dirty = true;
       }
       continue;

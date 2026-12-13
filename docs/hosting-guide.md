@@ -14,51 +14,49 @@
 
 ---
 
-## วิธีที่ 1: Host บน Docker ด้วย Interactive CLI (`pnpm host`)
+## วิธีที่ 1: One-Stop Service บน Docker (`pnpm host`)
 
-### ข้อกำหนดเบื้องต้น
-- **Docker** + **Docker Compose v2** (Windows/macOS ใช้ [Docker Desktop](https://www.docker.com/products/docker-desktop/), Linux ใช้ Docker Engine + Compose Plugin)
-- **Node.js (LTS)** และ **pnpm** สำหรับรันตัวช่วย CLI (`pnpm install` ครั้งแรกก่อนใช้งาน)
+### ติดตั้งเครื่องเปล่าด้วยคำสั่งเดียว (1-Line Installer)
+หากเป็นเครื่อง VPS เปล่า หรือ Windows เครื่องใหม่ที่ยังไม่มี Docker / Node.js สามารถรันคำสั่งเดียวเพื่อติดตั้งเครื่องมือที่จำเป็นและเปิด `pnpm host` ทันที:
+
+- **Linux VPS (Ubuntu / Debian / Rocky):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Phongphat-ohm/the-rice/main/deploy/install.sh | bash
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/Phongphat-ohm/the-rice/main/deploy/install.ps1 | iex
+  ```
 
 ### ขั้นตอนการติดตั้งและเปิดใช้งาน (Day-1 Setup)
 
-1. เปิด Terminal (CMD / PowerShell / Bash) ในโฟลเดอร์โปรเจกต์แล้วรัน:
-   ```bash
-   pnpm host
-   ```
-2. เลือกเมนู **"ตั้งค่าและเปิดใช้งานระบบ (Setup & Deploy)"** ระบบจะถามข้อมูลแบ่งเป็น 4 กลุ่ม:
-   - **กลุ่มที่ 1: ฐานข้อมูล PostgreSQL**
-     - **มีฐานข้อมูลอยู่แล้ว (External PostgreSQL)**: เลือกกรอกแยกทีละช่อง (Host, Port, User, Password, DB, SSL) หรือวาง `DATABASE_URL` เต็ม
-       - หากกรอก `localhost` หรือ `127.0.0.1` ระบบจะเสนอแปลงเป็น `host.docker.internal` อัตโนมัติเพื่อให้ Container เชื่อมต่อ DB บนเครื่อง Host ได้
-       - ระบบจะรัน Container ชั่วคราว (`postgres:16-alpine`) ทดสอบเชื่อมต่อจริงทันที หากไม่ผ่านสามารถเลือก **ลองทดสอบอีกครั้ง**, **แก้ไขข้อมูล**, หรือ **เปลี่ยนไปสร้าง PostgreSQL ใน Docker แทน** ได้โดยไม่หลุดจากตัวช่วย
-     - **ยังไม่มี (สร้าง PostgreSQL 16 ใน Docker อัตโนมัติ)**: กำหนดชื่อ DB/User และให้ระบบสุ่มรหัสผ่านความปลอดภัยสูงให้อัตโนมัติ (เก็บข้อมูลถาวรใน Volume `the-rice_therice_pgdata`)
-       - หากเคยมี Volume เดิมอยู่แล้วแต่เปลี่ยนรหัสผ่าน/ชื่อผู้ใช้ ระบบจะแจ้งเตือนและมีตัวเลือก **ลบ Volume เดิมสร้างใหม่** เพื่อป้องกันปัญหารหัสผ่านไม่ตรง
-   - **กลุ่มที่ 2: โดเมนและพอร์ตการเข้าถึง**
-     - **ไม่กรอกโดเมน (เว้นว่าง)**: ใช้งานผ่าน `http://localhost:<port>` หรือ `http://<LAN-IP>:<port>` ผ่าน Nginx พอร์ตเดียว (เสิร์ฟ Web UI ที่ `/` และ proxy `/api/v1/*` + SSE ไปที่ API Server)
-     - **กรอกชื่อโดเมน (เช่น `mill.example.com`)**: เลือกได้ 2 แบบ
-       1. **Auto HTTPS ด้วย Caddy** (แนะนำสำหรับ VPS ที่มี Public IP): ออกใบรับรอง Let's Encrypt อัตโนมัติบนพอร์ต `80` และ `443`
-       2. **HTTP ผ่าน Nginx**: สำหรับต่อหลัง Cloudflare Tunnel หรือ Reverse Proxy ภายนอก
-   - **กลุ่มที่ 3: ความปลอดภัยและสิทธิ์หน้าเว็บ**
-     - สุ่ม `JWT_SECRET` (48 ตัวอักษร) อัตโนมัติ หรือคงค่าเดิมหากตั้งค่าซ้ำ
-     - เลือกสิทธิ์ Web View: **Read-Only (`WEB_WRITE_ENABLED=false`, แนะนำ)** หรือ **Read/Write (`true`)**
-     - ตั้ง `BOOTSTRAP_TOKEN` (สุ่มอัตโนมัติหรือปิด) และรูปแบบ Log (`json` / `pretty`)
-   - **กลุ่มที่ 4: สรุปและเริ่ม Deploy**
-     - ตรวจสอบสรุปค่า (ซ่อนรหัสผ่าน/Secret) -> ยืนยัน -> บันทึกลง `.env.docker` (gitignored) -> สั่ง `docker compose ... up -d --build` -> รอ `GET /health` ตอบ `200 OK`
-3. **สร้างข้อมูลโรงสีแรก (Bootstrap First Mill)**
-   - หากฐานข้อมูลยังว่าง (0 โรงสี) ระบบจะถามต่อทันทีเพื่อกรอกชื่อโรงสี ที่อยู่/เบอร์โทร และบัญชี Super Admin แล้วยิง `POST /api/v1/setup/bootstrap` ให้อัตโนมัติ
+1. หากมีโปรเจกต์อยู่แล้ว เปิด Terminal แล้วรัน `pnpm host` (ระบบจะตรวจความพร้อมของ Node.js, Docker CLI, Docker Compose v2, Docker Daemon พร้อมเปิด Docker Desktop ให้อัตโนมัติ และตรวจไฟล์ Docker Stack)
+2. เลือกเมนู **"ตั้งค่าและเปิดใช้งานระบบ (Setup & Deploy)"** แบ่งเป็น 5 กลุ่ม:
+   - **กลุ่มที่ 1: แหล่ง Docker Image**
+     - **Pre-built Image (`ghcr.io` — แนะนำ)**: ดึง Image สำเร็จรูปจาก GitHub Container Registry เปิดใช้งานได้ใน ~30 วินาทีแม้บน VPS RAM 1 GB (หากดึงไม่ได้ ระบบมีตัวเลือกสลับไป Build ในเครื่องให้อัตโนมัติ)
+     - **Build จากซอร์สโค้ดในเครื่อง**: สำหรับนักพัฒนาที่แก้ไขโค้ดเอง
+   - **กลุ่มที่ 2: ฐานข้อมูล PostgreSQL + Auto Daily Backup**
+     - **มีฐานข้อมูลอยู่แล้ว (External PostgreSQL)**: กรอกแยกช่องหรือวาง `DATABASE_URL` -> ทดสอบเชื่อมต่อจริงผ่าน `postgres:16-alpine` (พร้อมแปลง `localhost` -> `host.docker.internal` และวนลองใหม่/แก้ไข/สลับไป Docker DB ได้)
+     - **สร้าง PostgreSQL 16 ใน Docker อัตโนมัติ**: สุ่มรหัสผ่านปลอดภัย พร้อมตัวแจ้งเตือนล้าง Volume หากเปลี่ยนรหัสผ่าน
+     - **Auto Daily Backup**: เลือกเปิดสำรองฐานข้อมูลอัตโนมัติทุกคืนตี 02:00 ลง `deploy/backups/*.sql.gz` พร้อมลบไฟล์เก่าตามจำนวนวันที่ตั้ง (ค่าเริ่มต้น 14 วัน)
+   - **กลุ่มที่ 3: รูปแบบการเข้าถึง โดเมน และ HTTPS (3 โหมด)**
+     1. **VPS + โดเมน (Caddy Auto-HTTPS)**: ดึง Public IP เครื่องอัตโนมัติ -> แสดงค่า DNS `A` Record ที่ต้องชี้ -> ตรวจ DNS สดด้วย `dns.resolve4` จนชี้มาถูก IP -> ตรวจพอร์ต 80/443 และบน Linux เสนอเปิด Firewall (`ufw`) อัตโนมัติ -> Caddy ออกใบรับรอง Let's Encrypt อัตโนมัติ
+     2. **เครื่องในโรงสีหลัง Router / ไม่มี Public IP (Cloudflare Tunnel)**: แค่วาง Cloudflare Tunnel Token และชี้ Public Hostname ไปที่ `http://web:80` ได้ HTTPS ทันทีโดยไม่ต้อง Forward Port
+     3. **LAN / Localhost (HTTP)**: ใช้งานผ่าน `http://localhost:<port>` และ `http://<LAN-IP>:<port>` ผ่าน Nginx พอร์ตเดียว
+   - **กลุ่มที่ 4: ความปลอดภัยและสิทธิ์หน้าเว็บ**: สุ่ม `JWT_SECRET`, เลือก `WEB_WRITE_ENABLED` (Read-Only / Read-Write), ตั้ง `BOOTSTRAP_TOKEN` และ `LOG_FORMAT`
+   - **กลุ่มที่ 5: สรุป Deploy, Bootstrap โรงสีแรก และ Station Onboarding Card**: สร้าง `.env.docker` -> เปิด Container -> รอ `/health` -> ถามสร้างโรงสีแรก (ถ้า DB ยังว่าง) -> แสดง **Station Onboarding Card** พร้อม URL/LAN IP สำหรับต่อเครื่องชั่ง Desktop
 
 ### เมนูจัดการระบบหลังติดตั้ง (Day-2 Operations)
 
 รัน `pnpm host` เพื่อเข้าถึงเมนูจัดการได้ตลอดเวลา:
-- **แก้ไขการตั้งค่าระบบ (Edit Settings)**: แก้เฉพาะจุดได้ทันทีโดยไม่ต้องรัน Wizard ใหม่ทั้งหมด (เช่น สลับ `WEB_WRITE_ENABLED`, เปลี่ยนพอร์ต/โดเมน/HTTP-HTTPS, แก้ `CORS_ORIGINS`, เปลี่ยนฐานข้อมูล, สุ่ม `JWT_SECRET`/`BOOTSTRAP_TOKEN`, เปลี่ยน `LOG_FORMAT`) แล้วบันทึกและรีสตาร์ทบริการทันที
+- **แก้ไขการตั้งค่าระบบ (Edit Settings)**: แก้เฉพาะจุดได้ทันทีโดยไม่ต้องรัน Wizard ใหม่ทั้งหมด (เช่น สลับ `WEB_WRITE_ENABLED`, เปลี่ยนแหล่ง Image, เปิด/ปิด Auto Backup, เปลี่ยนพอร์ต/โดเมน/Tunnel, แก้ `CORS_ORIGINS`, เปลี่ยนฐานข้อมูล, สุ่ม Token, เปลี่ยน `LOG_FORMAT`) แล้วบันทึกและรีสตาร์ททันที
+- **ข้อมูลเชื่อมต่อเครื่องชั่ง (Station Onboarding Card)**: แสดง Web URL, Desktop Sync URL, LAN IP และขั้นตอนต่อเครื่องชั่ง `S1`, `S2`, ...
 - **ดูสถานะและตรวจสอบสุขภาพระบบ (Status & Health)**: แสดง `docker compose ps`, ตรวจ `/health` และ `/api/v1/web/config`
-- **ดู Log แบบเรียลไทม์ (View Logs)**: เลือกดูทั้งหมดหรือแยกเฉพาะ `api`, `web`, `postgres`, `caddy`
+- **ดู Log แบบเรียลไทม์ (View Logs)**: เลือกดูทั้งหมดหรือแยกเฉพาะ `api`, `web`, `postgres`, `caddy`, `cloudflared`, `db-backup`
 - **จัดการบริการ (Start / Stop / Restart / Down)**: เริ่ม, หยุด, รีสตาร์ท หรือปิด Container (ไม่ลบ Volume ฐานข้อมูล)
-- **สำรองและกู้คืนฐานข้อมูล (Backup / Restore DB)**:
-  - **Backup**: ดัมป์ PostgreSQL ด้วย `pg_dump` เก็บที่ `deploy/backups/therice_pg_YYYYMMDD_HHMMSS.sql` (รองรับทั้ง Docker DB และ External DB)
-  - **Restore**: เลือกไฟล์ `.sql` จากรายการพร้อมยืนยันก่อนกู้คืน
+- **สำรองและกู้คืนฐานข้อมูล (Backup / Restore DB)**: สำรอง `.sql` และกู้คืนได้ทั้งไฟล์ `.sql` และ `.sql.gz` จาก Auto Daily Backup
 - **สร้างข้อมูลโรงสีแรก (Bootstrap First Mill)**: เรียกซ้ำได้กรณีข้ามขั้นตอนในครั้งแรก
-- **อัปเดตและ Build Container ใหม่ (Update & Rebuild)**: หลัง `git pull` สามารถกดเมนูนี้เพื่อ build image ใหม่และรีสตาร์ทบริการได้ในขั้นตอนเดียว
+- **อัปเดตและ Build Container ใหม่ (Update & Rebuild)**: ดึง Image ล่าสุดจาก GHCR (`pull && up -d`) หรือ Build ใหม่ตามโหมดที่เลือก
 
 ### โครงสร้างไฟล์ Docker ที่เกี่ยวข้อง
 
