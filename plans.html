@@ -1050,7 +1050,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const STORAGE_KEY = "therice_online_plan_state_v2";
+    const STORAGE_KEY = "therice_online_plan_state_v3";
 
     const PLAN_PHASES = [
       {
@@ -1458,26 +1458,26 @@
         "2.2": "เสร็จสมบูรณ์ — device_config/sync_outbox/sync_conflicts + reset_system cleanup (commit 915de99)",
         "2.3": "เสร็จสมบูรณ์ — station_sequences + station-prefixed queue/ticket/milling + queue search (commit 915de99)",
         "2.4": "เสร็จสมบูรณ์ — 0001_init.sql ผ่านทดสอบบน PostgreSQL 16 (commit 915de99)",
-        "3.1": "เสร็จสมบูรณ์ — Axum HTTP server, PgPool, tracing, CORS/compression/limit, rate limiter, graceful shutdown, GET /health + additive migration 0002",
-        "3.2": "เสร็จสมบูรณ์ — Cloud bootstrap, Argon2 login, JWT access + rotating hashed refresh token (reuse detection), live RBAC middleware และ /api/v1/devices/register",
-        "3.3": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/sync/push + GET /api/v1/sync/pull ตาม Hybrid Conflict Policy (Append-Only, State Machine + Conflict Queue, LWW)",
-        "3.4": "เสร็จสมบูรณ์ — Real-time SSE GET /api/v1/sync/stream แยก broadcast channel ตาม mill_id พร้อม heartbeat และ lagged resync (ทดสอบส่งถึง < 1s)",
-        "3.5": "เสร็จสมบูรณ์ — Direct REST API (/dashboard, /reports, /tickets, /payments, /warehouses, /master, /settings, /conflicts/resolve) พร้อม RBAC และ Integration Tests บน PostgreSQL",
-        "4.1": "เสร็จสมบูรณ์ — Transactional Outbox (src-tauri/src/db/outbox.rs) เชื่อมแบบ Atomic ในทุกคำสั่งเขียน (ticket, warehouse/stock, master, milling, auth, role, settings, audit) พร้อม unit test ตรวจ rollback",
-        "4.2": "เสร็จสมบูรณ์ — Background Sync Worker (src-tauri/src/sync/client.rs, apply.rs, worker.rs) รองรับ Immediate Push, SSE listener, 30s fallback, exponential backoff และ emit Tauri events",
-        "4.3": "เสร็จสมบูรณ์ — หน้าเลือกโหมด Offline / Online Sync และ Station Code ใน SetupWizardPage และ OnlineSyncSettingsPanel ใน SettingsPage พร้อม 7 Sync IPC commands",
-        "4.4": "เสร็จสมบูรณ์ — Bottom SyncStatusBar ด้านล่างแอป (สถานะ + สถานี + จำนวนค้างส่ง/ขัดแย้ง + ปุ่มซิงค์เดี๋ยวนี้) + SyncConflictsPanel (<DataTable> + <Modal> diff viewer) และ auto-refresh",
-        "4.5": "เสร็จสมบูรณ์ — ล็อก local restore_backup และ reset_system ในโหมด Online Sync พร้อมปุ่มและคำสั่ง resync_from_cloud (สร้าง therice_preresync_*.db ก่อนทุกครั้ง)",
-        "5.1": "เสร็จสมบูรณ์ — Pre-Flight Validator (src-tauri/src/sync/migration.rs) ตรวจ migrations, PRAGMA foreign_key_check, UUIDv7, สร้าง therice_premigration_*.db และรายงานสรุปก่อนย้าย",
-        "5.2": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/migration/import (deterministic event_id=uuid, 200 rows/chunk, Resume/Retry ได้) + MigrationWizardPanel ใน SettingsPage พร้อม progress bar และ 1-click Bootstrap",
-        "5.3": "เสร็จสมบูรณ์ — GET /api/v1/migration/parity + ตารางเทียบยอด Local SQLite vs Cloud PostgreSQL (จำนวนแถว, ยอดซื้อ-ขาย, สต็อกรายโกดัง) ก่อนยืนยันเปิดโหมด Online Sync",
-        "6.1": "เสร็จสมบูรณ์ — รีแฟกเตอร์ src/lib/api.ts เป็น Transport Adapter Pattern (TauriIpcTransport + HttpApiTransport + JWT single-flight auto-refresh + UuidRegistry + RuntimeCapabilities)",
-        "6.2": "เสร็จสมบูรณ์ — เพิ่ม build:web / dev:web / preview:web (dist-web), ดาวน์โหลด Excel/CSV/PDF ผ่าน Browser Blob, ซ่อน TitleBar/SyncStatusBar บนเว็บ และเพิ่ม Mobile/Tablet Responsive Navigation Drawer",
-        "6.3": "เสร็จสมบูรณ์ — เพิ่ม GET /api/v1/web/config (WEB_WRITE_ENABLED) และครอบปุ่ม/ฟอร์มเขียนทั้งหมดด้วย Capability Gates ใน TradePage, PaymentsPage, ProductsPage, CompaniesPage, WarehousePage, SettingsPage และ PdfReceiptModal",
-        "7.1": "พร้อม Deploy — Multi-stage Dockerfile (rust:1-slim-bookworm + debian:bookworm-slim non-root + HEALTHCHECK), .dockerignore, railway.toml และ ServerConfig รองรับ PORT / LOG_FORMAT=json + .env.example",
-        "7.2": "พร้อม Deploy — public/_headers (Security Headers + Strict CSP รองรับ pdfmake blob/data), public/_redirects, .gitignore (dist-web/) และ Security Headers middleware ฝั่ง the-rice-server (ผ่าน build:web + unit test)",
-        "7.3": "ผ่านทดสอบ Local ครบ 60/60 — .github/workflows/ci.yml (pnpm 10, Frontend Desktop+Web, Rust Core+Server+PG16, Tauri Windows, Docker Build) และ sync_simulation.rs ผ่านทั้งหมด (รอ commit/push เพื่อรันบน GitHub Actions)",
-        "7.4": "เสร็จสมบูรณ์ — อัปเดต README.md, docs/README.md, docs/user-guide.md, docs/architecture-and-api.md (67 IPC + RBAC + Sync/Web), docs/database-schema.md, docs/operations-guide.md (PaaS/Web View Deploy + DR Runbook), DNA.md และ plans.html เป็น v2.0.0 ตรงกับโค้ดจริงทั้งหมด"
+        "3.1": "เสร็จสมบูรณ์ — Axum HTTP server, PgPool, tracing, CORS/compression/limit, rate limiter, graceful shutdown, GET /health + additive migration 0002 (commit a8da847)",
+        "3.2": "เสร็จสมบูรณ์ — Cloud bootstrap, Argon2 login, JWT access + rotating hashed refresh token (reuse detection), live RBAC middleware และ /api/v1/devices/register (commit a8da847)",
+        "3.3": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/sync/push + GET /api/v1/sync/pull ตาม Hybrid Conflict Policy (Append-Only, State Machine + Conflict Queue, LWW) (commit a8da847)",
+        "3.4": "เสร็จสมบูรณ์ — Real-time SSE GET /api/v1/sync/stream แยก broadcast channel ตาม mill_id พร้อม heartbeat และ lagged resync (ทดสอบส่งถึง < 1s) (commit a8da847)",
+        "3.5": "เสร็จสมบูรณ์ — Direct REST API (/dashboard, /reports, /tickets, /payments, /warehouses, /master, /settings, /conflicts/resolve) พร้อม RBAC และ Integration Tests บน PostgreSQL (commit a8da847)",
+        "4.1": "เสร็จสมบูรณ์ — Transactional Outbox (src-tauri/src/db/outbox.rs) เชื่อมแบบ Atomic ในทุกคำสั่งเขียน (ticket, warehouse/stock, master, milling, auth, role, settings, audit) พร้อม unit test ตรวจ rollback (commit b43f965)",
+        "4.2": "เสร็จสมบูรณ์ — Background Sync Worker (src-tauri/src/sync/client.rs, apply.rs, worker.rs) รองรับ Immediate Push, SSE listener, 30s fallback, exponential backoff และ emit Tauri events (commit b43f965)",
+        "4.3": "เสร็จสมบูรณ์ — หน้าเลือกโหมด Offline / Online Sync และ Station Code ใน SetupWizardPage และ OnlineSyncSettingsPanel ใน SettingsPage พร้อม 7 Sync IPC commands (commit b43f965)",
+        "4.4": "เสร็จสมบูรณ์ — Bottom SyncStatusBar ด้านล่างแอป (สถานะ + สถานี + จำนวนค้างส่ง/ขัดแย้ง + ปุ่มซิงค์เดี๋ยวนี้) + SyncConflictsPanel (<DataTable> + <Modal> diff viewer) และ auto-refresh (commit b43f965)",
+        "4.5": "เสร็จสมบูรณ์ — ล็อก local restore_backup และ reset_system ในโหมด Online Sync พร้อมปุ่มและคำสั่ง resync_from_cloud (สร้าง therice_preresync_*.db ก่อนทุกครั้ง) (commit b43f965)",
+        "5.1": "เสร็จสมบูรณ์ — Pre-Flight Validator (src-tauri/src/sync/migration.rs) ตรวจ migrations, PRAGMA foreign_key_check, UUIDv7, สร้าง therice_premigration_*.db และรายงานสรุปก่อนย้าย (commit b43f965)",
+        "5.2": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/migration/import (deterministic event_id=uuid, 200 rows/chunk, Resume/Retry ได้) + MigrationWizardPanel ใน SettingsPage พร้อม progress bar และ 1-click Bootstrap (commit b43f965)",
+        "5.3": "เสร็จสมบูรณ์ — GET /api/v1/migration/parity + ตารางเทียบยอด Local SQLite vs Cloud PostgreSQL (จำนวนแถว, ยอดซื้อ-ขาย, สต็อกรายโกดัง) ก่อนยืนยันเปิดโหมด Online Sync (commit b43f965)",
+        "6.1": "เสร็จสมบูรณ์ — รีแฟกเตอร์ src/lib/api.ts เป็น Transport Adapter Pattern (TauriIpcTransport + HttpApiTransport + JWT single-flight auto-refresh + UuidRegistry + RuntimeCapabilities) (commit b43f965)",
+        "6.2": "เสร็จสมบูรณ์ — เพิ่ม build:web / dev:web / preview:web (dist-web), ดาวน์โหลด Excel/CSV/PDF ผ่าน Browser Blob, ซ่อน TitleBar/SyncStatusBar บนเว็บ และเพิ่ม Mobile/Tablet Responsive Navigation Drawer (commit b43f965)",
+        "6.3": "เสร็จสมบูรณ์ — เพิ่ม GET /api/v1/web/config (WEB_WRITE_ENABLED) และครอบปุ่ม/ฟอร์มเขียนทั้งหมดด้วย Capability Gates ใน TradePage, PaymentsPage, ProductsPage, CompaniesPage, WarehousePage, SettingsPage และ PdfReceiptModal (commit b43f965)",
+        "7.1": "เสร็จสมบูรณ์ — Multi-stage Dockerfile (rust:1-slim-bookworm + debian:bookworm-slim non-root + HEALTHCHECK), .dockerignore, railway.toml และ ServerConfig รองรับ PORT / LOG_FORMAT=json + .env.example (commit b43f965)",
+        "7.2": "เสร็จสมบูรณ์ — public/_headers (Security Headers + Strict CSP รองรับ pdfmake blob/data), public/_redirects, .gitignore (dist-web/) และ Security Headers middleware ฝั่ง the-rice-server ผ่าน build:web + unit test (commit b43f965)",
+        "7.3": "เสร็จสมบูรณ์ — .github/workflows/ci.yml (pnpm 10, Frontend Desktop+Web, Rust Core+Server+PG16, Tauri Windows, Docker Build) และ sync_simulation.rs ผ่านทดสอบครบ 60/60 และ push ขึ้น origin/main แล้ว (commit b43f965)",
+        "7.4": "เสร็จสมบูรณ์ — อัปเดต README.md, docs/README.md, docs/user-guide.md, docs/architecture-and-api.md (67 IPC + RBAC + Sync/Web), docs/database-schema.md, docs/operations-guide.md (PaaS/Web View Deploy + DR Runbook), DNA.md และ plans.html เป็น v2.0.0 ตรงกับโค้ดจริงทั้งหมด (commit b43f965)"
       }
     };
 
