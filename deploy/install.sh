@@ -37,7 +37,18 @@ fi
 # 2. Ensure Docker Engine + Compose v2
 if ! command -v docker >/dev/null 2>&1; then
   echo "[2/5] Installing Docker Engine & Compose plugin..."
-  curl -fsSL https://get.docker.com | $SUDO sh
+  if ! curl -fsSL https://get.docker.com | $SUDO sh; then
+    echo "      get.docker.com failed (e.g. unsupported plugin on older Ubuntu/Debian) — installing core Docker packages..."
+    if command -v apt-get >/dev/null 2>&1; then
+      $SUDO apt-get update -qq
+      $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+        docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+        || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2
+    else
+      echo "ERROR: Docker installation failed. Please install Docker Engine manually." >&2
+      exit 1
+    fi
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     $SUDO systemctl enable --now docker || true
   fi
@@ -51,7 +62,7 @@ else
   fi
 fi
 
-# 3. Ensure Node.js 22 LTS & pnpm
+# 3. Ensure Node.js 22 LTS (fallback 20 LTS) & pnpm
 NEED_NODE=0
 if ! command -v node >/dev/null 2>&1; then
   NEED_NODE=1
@@ -63,12 +74,14 @@ else
 fi
 
 if [ "$NEED_NODE" -eq 1 ]; then
-  echo "[3/5] Installing Node.js 22 LTS..."
+  echo "[3/5] Installing Node.js LTS..."
   if command -v apt-get >/dev/null 2>&1; then
-    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
-    $SUDO apt-get install -y -qq nodejs
+    (curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - \
+      || curl -fsSL https://deb.nodesource.com/setup_20.x | $SUDO -E bash -)
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs
   elif command -v dnf >/dev/null 2>&1; then
-    curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO -E bash -
+    (curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO -E bash - \
+      || curl -fsSL https://rpm.nodesource.com/setup_20.x | $SUDO -E bash -)
     $SUDO dnf install -y -q nodejs
   else
     echo "ERROR: Please install Node.js 20+ manually." >&2
