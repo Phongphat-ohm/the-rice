@@ -11,8 +11,8 @@ use the_rice_core::validation::{
 
 use crate::commands::warehouse_cmd::record_stock_movement;
 use crate::db::{
-    next_queue_code, next_ticket_number, parse_date_exclusive_upper_bound, parse_date_lower_bound,
-    with_transaction, write_audit_log,
+    active_station_code, next_queue_code_in, next_ticket_number_in,
+    parse_date_exclusive_upper_bound, parse_date_lower_bound, with_transaction, write_audit_log,
 };
 use crate::domain::calculator::{
     calculate_ticket, CalculationInput, MoneyDeductMode, PriceUnit, RoundingMode, WeightDeductMode,
@@ -143,8 +143,10 @@ pub fn save_pending_ticket(
     MoneyDeductMode::from_str(&req.money_deduct_mode)?;
 
     with_transaction(&mut conn, &state.paths.logs_dir, "SAVE_PENDING_TICKET", &user.username, |tx| {
-        let ticket_no = next_ticket_number(tx, &req.transaction_type)?;
-        let queue_code = next_queue_code(tx)?;
+        let station_code = active_station_code(tx);
+        let ticket_no =
+            next_ticket_number_in(tx, &req.transaction_type, station_code.as_deref())?;
+        let queue_code = next_queue_code_in(tx, station_code.as_deref())?;
         let now = Local::now().to_rfc3339();
         let time_in = req
             .time_in
@@ -338,7 +340,9 @@ pub fn complete_ticket(
             )?;
             existing_id
         } else {
-            let ticket_no = next_ticket_number(tx, &req.transaction_type)?;
+            let station_code = active_station_code(tx);
+            let ticket_no =
+                next_ticket_number_in(tx, &req.transaction_type, station_code.as_deref())?;
             tx.execute(
                 "INSERT INTO weigh_tickets (
                     ticket_no, transaction_type, status, license_plate,
@@ -591,28 +595,43 @@ pub fn find_pending_by_code(
         };
     }
 
+    query_pending_by_code(&conn, &code, transaction_type)
+}
+
+/// Looks up a `pending_out` ticket by queue code (`1`, `Q001`, `S1-Q001`),
+/// ticket number or licence plate. An exact queue-code match wins over a
+/// station-agnostic match, so `S2-Q001` typed in full never returns `S1-Q001`.
+pub(crate) fn query_pending_by_code(
+    conn: &Connection,
+    code: &str,
+    transaction_type: Option<String>,
+) -> AppResult<WeighTicket> {
     let raw = code.trim();
     if raw.is_empty() {
         return Err(AppError::Validation("กรุณากรอกหรือสแกนรหัสบัตรคิว".into()));
     }
 
-    // Normalize numeric shorthand e.g. "1" -> "Q001"
+    // Normalize numeric shorthand e.g. "1" -> "Q001" and strip a station
+    // prefix e.g. "S1-Q001" -> "Q001" so stamped queue slips stay findable.
     let normalized_q = normalize_queue_code_query(raw);
 
+    let raw_upper = raw.to_uppercase();
     let res = if let Some(tt) = transaction_type.filter(|s| s == "buy" || s == "sell") {
         let sql = format!(
             "{TICKET_SELECT} WHERE t.status = 'pending_out' AND t.transaction_type = ?1
-             AND (UPPER(t.queue_code) = ?2 OR UPPER(t.ticket_no) = ?3 OR UPPER(t.license_plate) = ?3)
-             ORDER BY t.created_at DESC LIMIT 1"
+             AND (UPPER(t.queue_code) = ?2 OR UPPER(t.queue_code) LIKE '%-' || ?2
+                  OR UPPER(t.queue_code) = ?3 OR UPPER(t.ticket_no) = ?3 OR UPPER(t.license_plate) = ?3)
+             ORDER BY CASE WHEN UPPER(t.queue_code) = ?3 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
         );
-        conn.query_row(&sql, params![tt, normalized_q, raw.to_uppercase()], map_ticket)
+        conn.query_row(&sql, params![tt, normalized_q, raw_upper], map_ticket)
     } else {
         let sql = format!(
             "{TICKET_SELECT} WHERE t.status = 'pending_out'
-             AND (UPPER(t.queue_code) = ?1 OR UPPER(t.ticket_no) = ?2 OR UPPER(t.license_plate) = ?2)
-             ORDER BY t.created_at DESC LIMIT 1"
+             AND (UPPER(t.queue_code) = ?1 OR UPPER(t.queue_code) LIKE '%-' || ?1
+                  OR UPPER(t.queue_code) = ?2 OR UPPER(t.ticket_no) = ?2 OR UPPER(t.license_plate) = ?2)
+             ORDER BY CASE WHEN UPPER(t.queue_code) = ?2 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
         );
-        conn.query_row(&sql, params![normalized_q, raw.to_uppercase()], map_ticket)
+        conn.query_row(&sql, params![normalized_q, raw_upper], map_ticket)
     };
 
     res.map_err(|_| AppError::NotFound(format!("ไม่พบรถค้างชั่งสำหรับรหัส \"{raw}\"")))
@@ -637,14 +656,17 @@ pub fn find_completed_by_code(state: State<AppState>, code: String) -> AppResult
         return Err(AppError::Validation("กรุณากรอกรหัสบิล เลขคิว หรือทะเบียนรถ".into()));
     }
 
+    // Strip station prefix e.g. "S1-Q001" -> "Q001" so searches stay consistent.
     let normalized_q = normalize_queue_code_query(raw);
 
+    let raw_upper = raw.to_uppercase();
     let sql = format!(
         "{TICKET_SELECT} WHERE t.status = 'completed'
-         AND (UPPER(t.ticket_no) = ?1 OR UPPER(t.queue_code) = ?2 OR UPPER(t.license_plate) = ?1)
-         ORDER BY t.created_at DESC LIMIT 1"
+         AND (UPPER(t.ticket_no) = ?1 OR UPPER(t.queue_code) = ?2 OR UPPER(t.queue_code) LIKE '%-' || ?2
+              OR UPPER(t.queue_code) = ?1 OR UPPER(t.license_plate) = ?1)
+         ORDER BY CASE WHEN UPPER(t.queue_code) = ?1 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
     );
-    conn.query_row(&sql, params![raw.to_uppercase(), normalized_q], map_ticket)
+    conn.query_row(&sql, params![raw_upper, normalized_q], map_ticket)
         .map_err(|_| AppError::NotFound(format!("ไม่พบบิลที่ชั่งสำเร็จสำหรับรหัส \"{raw}\"")))
 }
 
@@ -818,6 +840,53 @@ mod tests {
     use crate::db::{open_connection, AppPaths};
     use std::env;
     use std::fs;
+
+    fn insert_pending(conn: &Connection, ticket_no: &str, queue_code: &str, plate: &str, at: &str) {
+        conn.execute(
+            "INSERT INTO weigh_tickets (
+                ticket_no, queue_code, transaction_type, status, license_plate,
+                company_name_snapshot, product_name_snapshot, time_in, created_by, created_at, updated_at
+            ) VALUES (?1, ?2, 'buy', 'pending_out', ?3, 'ชาวนา', 'ข้าวเปลือก', ?4, 'admin', ?4, ?4)",
+            params![ticket_no, queue_code, plate, at],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn test_find_pending_matches_station_prefixed_queue_codes() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run_migrations(&conn).unwrap();
+        insert_pending(&conn, "BUY-S1-256912-0001", "S1-Q001", "80-1111", "2026-12-01T08:00:00+07:00");
+        insert_pending(&conn, "BUY-S2-256912-0001", "S2-Q001", "80-2222", "2026-12-01T09:00:00+07:00");
+        insert_pending(&conn, "BUY-256912-0001", "Q002", "80-3333", "2026-12-01T10:00:00+07:00");
+
+        // Full code finds exactly its own station, even though S2 is newer.
+        let t = query_pending_by_code(&conn, "S1-Q001", None).unwrap();
+        assert_eq!(t.ticket_no, "BUY-S1-256912-0001");
+        let t = query_pending_by_code(&conn, "s2-q001", None).unwrap();
+        assert_eq!(t.ticket_no, "BUY-S2-256912-0001");
+
+        // Bare shorthand finds a station-stamped code (newest wins when ambiguous).
+        let t = query_pending_by_code(&conn, "1", None).unwrap();
+        assert_eq!(t.queue_code, "S2-Q001");
+
+        // Legacy un-prefixed codes, plates and ticket numbers still work.
+        assert_eq!(query_pending_by_code(&conn, "2", None).unwrap().queue_code, "Q002");
+        assert_eq!(query_pending_by_code(&conn, "80-1111", None).unwrap().queue_code, "S1-Q001");
+        assert_eq!(
+            query_pending_by_code(&conn, "BUY-S1-256912-0001", None).unwrap().queue_code,
+            "S1-Q001"
+        );
+
+        assert!(matches!(
+            query_pending_by_code(&conn, "9", None),
+            Err(AppError::NotFound(_))
+        ));
+        assert!(matches!(
+            query_pending_by_code(&conn, "  ", None),
+            Err(AppError::Validation(_))
+        ));
+    }
 
     fn test_admin() -> SessionUser {
         SessionUser {

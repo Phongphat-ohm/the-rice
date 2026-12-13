@@ -136,3 +136,40 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 `migrations.rs::run_migrations` ทำงานแบบ **Idempotent และ Non-destructive**:
 1. สร้างตารางและ Index ด้วย `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`
 2. ตรวจสอบคอลัมน์เดิมผ่าน `PRAGMA table_info(...)` แล้วรัน `ALTER TABLE ... ADD COLUMN` เฉพาะคอลัมน์ที่ยังไม่มี เพื่อให้สามารถเปิดหรือกู้คืนไฟล์สำรอง `.db` จากเวอร์ชันเก่ากว่าได้โดยไม่เสียข้อมูล
+
+
+---
+
+## 6. ส่วนขยาย Sync-Ready (Phase 2)
+
+ทุก migration เป็นแบบ Additive และรันซ้ำได้ ฐานข้อมูลเดิมเปิดได้โดยข้อมูลไม่หาย
+
+### 6.1 คอลัมน์ Sync Metadata (11 ตาราง)
+ตาราง `users`, `companies`, `warehouses`, `products`, `weigh_tickets`, `stock_movements`, `audit_logs`, `milling_batches`, `milling_revisions`, `roles`, `app_settings` มีคอลัมน์เพิ่ม:
+
+| คอลัมน์ | คำอธิบาย |
+| :--- | :--- |
+| `uuid` | UUIDv7 (UNIQUE) แถวเดิมถูก Backfill ตามลำดับ `rowid` แถวใหม่ได้จาก Trigger `trg_<table>_uuid_default` |
+| `mill_id` | รหัสโรงสี (ว่างเมื่อทำงานแบบ Offline ล้วน) |
+| `version` | เลขเวอร์ชันของแถว (เริ่มที่ 1) |
+| `updated_at` | เวลาแก้ไขล่าสุด (แถวเดิมคัดลอกจาก `created_at`) ใช้ตัดสิน Last-Write-Wins |
+| `deleted_at` | เวลาลบแบบ Soft delete |
+| `synced_at` | เวลาที่ส่งขึ้น Cloud สำเร็จ |
+| `origin_device_id` | เครื่องที่สร้างข้อมูล |
+
+### 6.2 ตารางสำหรับ Sync
+- `device_config` — แถวเดียว (`id = 1`): `mode` (`offline`/`online`), `server_url`, `mill_id`, `station_code`, `device_id`, `access_token`, `refresh_token`, `last_pulled_cursor`
+- `sync_outbox` — เหตุการณ์รอส่งขึ้น Cloud (`event_id` UNIQUE, `operation`: `insert`/`update`/`delete`, `payload_json`, `retry_count`, `pushed_at`) มี Partial Index `idx_sync_outbox_pending` เฉพาะรายการที่ยังไม่ส่ง
+- `sync_conflicts` — รายการขัดแย้งรอผู้ดูแลตัดสิน (`status`: `pending`/`resolved`/`dismissed`)
+- `station_sequences` — ตัวนับเลขแยกตามสถานี `(station_code, seq_kind, period)` โดย `seq_kind` เป็น `buy`/`sell`/`mill`/`queue`
+
+### 6.3 รูปแบบเลขที่เอกสาร
+| โหมด | เลขที่บิล | บัตรคิว | ตัวนับ |
+| :--- | :--- | :--- | :--- |
+| Offline (ค่าเริ่มต้น) | `BUY-256912-0001` | `Q001` | `doc_sequences`, `queue_sequences` |
+| Online + Station Code | `BUY-S1-256912-0001` | `S1-Q001` | `station_sequences` |
+
+การค้นหาคิวรองรับ `1`, `Q001` และ `S1-Q001` ตัวนับเดิมไม่ถูกแตะเมื่อสลับโหมด และ `reset_system` ล้าง `station_sequences`, `sync_outbox`, `sync_conflicts` (และ `device_config` เมื่อ Factory Reset)
+
+### 6.4 PostgreSQL (`crates/the-rice-server/migrations/0001_init.sql`)
+Schema ฝั่ง Cloud ใช้ `UUID` เป็นคีย์หลักและมี `mill_id` ในทุกตารางธุรกิจ น้ำหนักและเงินใช้ `NUMERIC` ตารางเพิ่มเติม: `mills`, `devices` (`UNIQUE (mill_id, station_code)`), `refresh_tokens`, `sync_events` (`seq BIGSERIAL` เป็น Cursor สำหรับ Pull) ทดสอบด้วย `cargo test -p the-rice-server -- --ignored`

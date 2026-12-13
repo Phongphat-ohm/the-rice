@@ -78,7 +78,28 @@ pub fn normalize_queue_code_query(raw: &str) -> String {
             return format!("Q{:03}", n);
         }
     }
-    trimmed.to_uppercase()
+    let upper = trimmed.to_uppercase();
+    // Accept a leading station prefix: `S1-Q001` normalizes to `Q001` so the
+    // same queue code stays findable with or without the station stamp. Only a
+    // `Q<1-3 digits>` tail after a short alphanumeric head is treated as a queue
+    // code, so plates (`80-1234`) and ticket numbers (`BUY-256912-0001`) are
+    // returned untouched.
+    if let Some((head, tail)) = upper.rsplit_once('-') {
+        if !head.is_empty()
+            && head.len() <= 8
+            && head.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            if let Some(digits) = tail.strip_prefix('Q') {
+                if !digits.is_empty()
+                    && digits.len() <= 3
+                    && digits.chars().all(|c| c.is_ascii_digit())
+                {
+                    return format!("Q{:03}", digits.parse::<u32>().unwrap_or(0));
+                }
+            }
+        }
+    }
+    upper
 }
 
 #[cfg(test)]
@@ -101,7 +122,13 @@ mod tests {
         assert_eq!(normalize_queue_code_query("1"), "Q001");
         assert_eq!(normalize_queue_code_query(" 42 "), "Q042");
         assert_eq!(normalize_queue_code_query("q007"), "Q007");
-        assert_eq!(normalize_queue_code_query("s1-q001"), "S1-Q001");
+        assert_eq!(normalize_queue_code_query("s1-q001"), "Q001");
+        assert_eq!(normalize_queue_code_query("s12-q42"), "Q042");
+        assert_eq!(normalize_queue_code_query("BUY-256912-0001"), "BUY-256912-0001");
+        assert_eq!(normalize_queue_code_query("BUY-S1-256912-0001"), "BUY-S1-256912-0001");
+        assert_eq!(normalize_queue_code_query("80-1234"), "80-1234");
+        assert_eq!(normalize_queue_code_query("S1-"), "S1-");
+        assert_eq!(normalize_queue_code_query("-Q001"), "-Q001");
     }
 
     #[test]

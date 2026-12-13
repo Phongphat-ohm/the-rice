@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/the-rice-core",
+    "crates/the-rice-server",
     "src-tauri",
 ]
 
@@ -17,3 +18,4 @@ thiserror = "2"
 argon2 = "0.5"
 rand_core = { version = "0.6", features = ["std"] }
 chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v7", "serde"] }

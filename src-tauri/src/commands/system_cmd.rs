@@ -425,6 +425,45 @@ pub fn open_file_in_os(state: State<AppState>, path: String) -> AppResult<()> {
     Ok(())
 }
 
+/// Clears transactional data (and, for `factory_reset`, master data and device
+/// configuration). Station counters and the sync outbox/conflict queue are
+/// always cleared so numbering restarts and no stale events stay queued.
+pub(crate) fn apply_reset(tx: &rusqlite::Connection, mode: &str) -> AppResult<()> {
+    tx.execute_batch(
+        "
+        DELETE FROM milling_revisions;
+        DELETE FROM milling_outputs;
+        DELETE FROM milling_inputs;
+        DELETE FROM milling_batches;
+        DELETE FROM stock_movements;
+        DELETE FROM weigh_tickets;
+        DELETE FROM doc_sequences;
+        DELETE FROM queue_sequences;
+        DELETE FROM station_sequences;
+        DELETE FROM sync_outbox;
+        DELETE FROM sync_conflicts;
+        ",
+    )?;
+    if mode == "factory_reset" {
+        tx.execute_batch(
+            "
+            DELETE FROM products;
+            DELETE FROM companies;
+            DELETE FROM warehouses;
+            DELETE FROM audit_logs;
+            DELETE FROM error_logs;
+            DELETE FROM user_permission_overrides;
+            DELETE FROM users;
+            DELETE FROM role_permissions;
+            DELETE FROM roles;
+            DELETE FROM app_settings;
+            DELETE FROM device_config;
+            ",
+        )?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn reset_system(
     state: State<AppState>,
@@ -465,19 +504,8 @@ pub fn reset_system(
     perform_online_backup(&conn, &safety_path)?;
 
     with_transaction(&mut conn, &state.paths.logs_dir, "RESET_SYSTEM", &admin.username, |tx| {
+        apply_reset(tx, &mode)?;
         if mode == "transactions_only" {
-            tx.execute_batch(
-                "
-                DELETE FROM milling_revisions;
-                DELETE FROM milling_outputs;
-                DELETE FROM milling_inputs;
-                DELETE FROM milling_batches;
-                DELETE FROM stock_movements;
-                DELETE FROM weigh_tickets;
-                DELETE FROM doc_sequences;
-                DELETE FROM queue_sequences;
-                ",
-            )?;
             write_audit_log(
                 tx,
                 &admin,
@@ -486,29 +514,6 @@ pub fn reset_system(
                 "transactions_only",
                 None,
                 Some(format!("safety_backup={safety_name}")),
-            )?;
-        } else {
-            tx.execute_batch(
-                "
-                DELETE FROM milling_revisions;
-                DELETE FROM milling_outputs;
-                DELETE FROM milling_inputs;
-                DELETE FROM milling_batches;
-                DELETE FROM stock_movements;
-                DELETE FROM weigh_tickets;
-                DELETE FROM doc_sequences;
-                DELETE FROM queue_sequences;
-                DELETE FROM products;
-                DELETE FROM companies;
-                DELETE FROM warehouses;
-                DELETE FROM audit_logs;
-                DELETE FROM error_logs;
-                DELETE FROM user_permission_overrides;
-                DELETE FROM users;
-                DELETE FROM role_permissions;
-                DELETE FROM roles;
-                DELETE FROM app_settings;
-                ",
             )?;
         }
         Ok(())
@@ -532,6 +537,60 @@ mod tests {
     use super::*;
     use crate::db::AppPaths;
     use std::env;
+
+    #[test]
+    fn test_reset_clears_station_counters_and_sync_queues() {
+        use crate::db::{next_queue_code_in, next_ticket_number_in};
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        assert_eq!(
+            next_ticket_number_in(&conn, "buy", Some("S1")).unwrap().rsplit('-').next().unwrap(),
+            "0001"
+        );
+        next_queue_code_in(&conn, Some("S1")).unwrap();
+        conn.execute(
+            "INSERT INTO sync_outbox (event_id, entity_table, entity_uuid, operation, payload_json, created_at)
+             VALUES ('e1', 'weigh_tickets', 'u1', 'insert', '{}', '2026-12-01')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_conflicts (event_id, entity_table, entity_uuid, local_json, incoming_json, reason, created_at)
+             VALUES ('e1', 'weigh_tickets', 'u1', '{}', '{}', 'x', '2026-12-01')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE device_config SET mode = 'online', station_code = 'S1' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
+        };
+
+        apply_reset(&conn, "transactions_only").unwrap();
+        assert_eq!(count("station_sequences"), 0);
+        assert_eq!(count("sync_outbox"), 0);
+        assert_eq!(count("sync_conflicts"), 0);
+        // Device pairing survives a transactions-only reset.
+        assert_eq!(count("device_config"), 1);
+        assert_eq!(
+            next_ticket_number_in(&conn, "buy", Some("S1")).unwrap().rsplit('-').next().unwrap(),
+            "0001"
+        );
+
+        apply_reset(&conn, "factory_reset").unwrap();
+        assert_eq!(count("device_config"), 0);
+        run_migrations(&conn).unwrap();
+        let mode: String = conn
+            .query_row("SELECT mode FROM device_config WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "offline");
+    }
 
     #[test]
     fn test_validate_export_open_path_confines_to_exports_dir() {

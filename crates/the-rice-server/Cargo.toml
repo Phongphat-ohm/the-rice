@@ -1,0 +1,18 @@
+[package]
+name = "the-rice-server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Cloud sync server for The Rice (Axum + PostgreSQL, Phase 3+); contains the authoritative PostgreSQL schema"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "macros", "uuid", "chrono"] }
+postgresql_embedded = "0.22"

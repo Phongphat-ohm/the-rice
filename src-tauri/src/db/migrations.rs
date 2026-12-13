@@ -1,5 +1,6 @@
 use chrono::Local;
 use rusqlite::{params, Connection};
+use uuid::Uuid;
 
 use crate::error::AppResult;
 use crate::security::rbac::default_operator_permissions;
@@ -379,6 +380,218 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         params![operator_role_id],
     )?;
 
+    migrate_sync_metadata(conn)?;
+    migrate_sync_infrastructure(conn)?;
+    migrate_station_sequences(conn)?;
+
+    Ok(())
+}
+
+/// Tables that participate in multi-device Cloud Sync (matches the-rice-core
+/// `SyncEntityClass` categories: append-only, state-machine and LWW master data).
+const SYNC_ENTITY_TABLES: &[&str] = &[
+    "users",
+    "companies",
+    "warehouses",
+    "products",
+    "weigh_tickets",
+    "stock_movements",
+    "audit_logs",
+    "milling_batches",
+    "milling_revisions",
+    "roles",
+    "app_settings",
+];
+
+/// Non-destructive Phase 2 sync metadata: adds `uuid` (UUIDv7, unique),
+/// `mill_id`, `version`, `updated_at`, `deleted_at`, `synced_at` and
+/// `origin_device_id` to every synced entity table, backfilling UUIDv7
+/// identifiers for all legacy rows. Safe to run repeatedly.
+fn migrate_sync_metadata(conn: &Connection) -> AppResult<()> {
+    for table in SYNC_ENTITY_TABLES {
+        if !column_exists(conn, table, "uuid") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN uuid TEXT"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "mill_id") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN mill_id TEXT NOT NULL DEFAULT ''"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "version") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN version INTEGER NOT NULL DEFAULT 1"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "updated_at") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN updated_at TEXT"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "deleted_at") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN deleted_at TEXT"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "synced_at") {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN synced_at TEXT"),
+                [],
+            )?;
+        }
+        if !column_exists(conn, table, "origin_device_id") {
+            conn.execute(
+                &format!(
+                    "ALTER TABLE {table} ADD COLUMN origin_device_id TEXT NOT NULL DEFAULT ''"
+                ),
+                [],
+            )?;
+        }
+
+        // Backfill one fresh UUIDv7 per legacy row in creation (rowid) order, so
+        // the identifiers stay time-ordered. rowid works for every synced table,
+        // including key-value `app_settings`.
+        let missing: Vec<i64> = {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT rowid FROM {table} WHERE uuid IS NULL ORDER BY rowid"
+            ))?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for rowid in missing {
+            conn.execute(
+                &format!("UPDATE {table} SET uuid = ?1 WHERE rowid = ?2 AND uuid IS NULL"),
+                params![Uuid::now_v7().to_string(), rowid],
+            )?;
+        }
+
+        // Rows created after this migration get a UUIDv7 automatically, so
+        // existing INSERT statements in the commands need no changes.
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS trg_{table}_uuid_default
+             AFTER INSERT ON {table}
+             WHEN NEW.uuid IS NULL
+             BEGIN
+                 UPDATE {table} SET uuid = lower((
+                     SELECT substr(ts, 1, 8) || '-' || substr(ts, 9, 4) || '-7' ||
+                            substr(hex(randomblob(2)), 2, 3) || '-' ||
+                            substr('89ab', 1 + (abs(random()) % 4), 1) ||
+                            substr(hex(randomblob(2)), 2, 3) || '-' || hex(randomblob(6))
+                     FROM (SELECT printf('%012x',
+                           CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) AS ts)
+                 )) WHERE rowid = NEW.rowid;
+             END;"
+        ))?;
+
+        // LWW needs a meaningful updated_at for legacy rows.
+        if column_exists(conn, table, "created_at") {
+            conn.execute(
+                &format!("UPDATE {table} SET updated_at = created_at WHERE updated_at IS NULL"),
+                [],
+            )?;
+        } else {
+            conn.execute(
+                &format!("UPDATE {table} SET updated_at = ?1 WHERE updated_at IS NULL"),
+                params![Local::now().to_rfc3339()],
+            )?;
+        }
+
+        conn.execute(
+            &format!(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_uuid ON {table}(uuid) WHERE uuid IS NOT NULL"
+            ),
+            [],
+        )?;
+        conn.execute(
+            &format!(
+                "CREATE INDEX IF NOT EXISTS idx_{table}_mill_id ON {table}(mill_id)"
+            ),
+            [],
+        )?;
+    }
+
+    Ok(())
+}
+
+/// Phase 2 sync bootstrap tables: device configuration (single authoritative
+/// row), transactional outbox of events awaiting Cloud push, and the conflict
+/// queue for hybrid-policy disputes awaiting an admin decision.
+fn migrate_sync_infrastructure(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS device_config (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            mode TEXT NOT NULL DEFAULT 'offline' CHECK(mode IN ('offline', 'online')),
+            server_url TEXT NOT NULL DEFAULT '',
+            mill_id TEXT NOT NULL DEFAULT '',
+            station_code TEXT NOT NULL DEFAULT '',
+            device_id TEXT NOT NULL DEFAULT '',
+            access_token TEXT,
+            refresh_token TEXT,
+            last_pulled_cursor INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            entity_table TEXT NOT NULL,
+            entity_uuid TEXT NOT NULL,
+            operation TEXT NOT NULL CHECK(operation IN ('insert', 'update', 'delete')),
+            payload_json TEXT NOT NULL,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            pushed_at TEXT
+        );
+
+        INSERT OR IGNORE INTO device_config (id) VALUES (1);
+
+        CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending
+            ON sync_outbox(created_at) WHERE pushed_at IS NULL;
+
+        CREATE TABLE IF NOT EXISTS sync_conflicts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL,
+            entity_table TEXT NOT NULL,
+            entity_uuid TEXT NOT NULL,
+            local_json TEXT NOT NULL,
+            incoming_json TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'resolved', 'dismissed')),
+            resolution TEXT,
+            resolved_by TEXT,
+            resolved_at TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sync_conflicts_pending
+            ON sync_conflicts(created_at) WHERE status = 'pending';
+        ",
+    )?;
+    Ok(())
+}
+
+/// Phase 2 station-scoped document/queue counters, used only while the device
+/// runs in Online Sync mode with a station code. Legacy `doc_sequences` and
+/// `queue_sequences` stay untouched so pure-offline numbering is unchanged.
+fn migrate_station_sequences(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS station_sequences (
+            station_code TEXT NOT NULL,
+            seq_kind TEXT NOT NULL CHECK(seq_kind IN ('buy', 'sell', 'mill', 'queue')),
+            period TEXT NOT NULL,
+            last_seq INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (station_code, seq_kind, period)
+        );
+        ",
+    )?;
     Ok(())
 }
 
@@ -578,5 +791,166 @@ mod tests {
 
         // Running migrations again should be a safe no-op
         run_migrations(&conn).unwrap();
+    }
+
+    #[test]
+    fn test_sync_metadata_columns_and_uuid_backfill() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO companies (code, name, created_at) VALUES ('C001', 'ทดสอบ', '2026-12-01T00:00:00+07:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO warehouses (code, name, created_at) VALUES ('WH01', 'โกดังหลัก', '2026-12-01T00:00:00+07:00')",
+            [],
+        )
+        .unwrap();
+
+        for table in SYNC_ENTITY_TABLES {
+            let uuid_count: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE uuid IS NULL"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(uuid_count, 0, "{table}: every row must have a uuid");
+
+            let invalid_uuids: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE uuid IS NOT NULL AND uuid NOT IN (SELECT uuid FROM {table})"
+                    ),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(invalid_uuids, 0);
+        }
+
+        let mill_id: String = conn
+            .query_row("SELECT mill_id FROM companies WHERE code = 'C001'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(mill_id, "");
+        let version: i64 = conn
+            .query_row(
+                "SELECT version FROM warehouses WHERE code = 'WH01'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 1);
+
+        // Re-running must stay idempotent and keep UUIDs stable.
+        let uuid_before: String = conn
+            .query_row("SELECT uuid FROM companies WHERE code = 'C001'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        run_migrations(&conn).unwrap();
+        let uuid_after: String = conn
+            .query_row("SELECT uuid FROM companies WHERE code = 'C001'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(uuid_before, uuid_after);
+
+        // UUIDv7 format check (36 chars, version nibble '7').
+        assert_eq!(uuid_after.len(), 36);
+        assert_eq!(uuid_after.as_bytes()[14], b'7');
+    }
+
+    #[test]
+    fn test_sync_infrastructure_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        let mode: String = conn
+            .query_row("SELECT mode FROM device_config WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(mode, "offline");
+        let cursor: i64 = conn
+            .query_row(
+                "SELECT last_pulled_cursor FROM device_config WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, 0);
+
+        conn.execute(
+            "INSERT INTO sync_outbox (event_id, entity_table, entity_uuid, operation, payload_json, created_at)
+             VALUES ('ev-1', 'weigh_tickets', 'u-1', 'insert', '{}', '2026-12-01T00:00:00+07:00')",
+            [],
+        )
+        .unwrap();
+        let pending: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_outbox WHERE pushed_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 1);
+
+        conn.execute(
+            "INSERT INTO sync_conflicts (event_id, entity_table, entity_uuid, local_json, incoming_json, reason, created_at)
+             VALUES ('ev-1', 'weigh_tickets', 'u-1', '{}', '{}', 'test', '2026-12-01T00:00:00+07:00')",
+            [],
+        )
+        .unwrap();
+        let conflicts: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_conflicts WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(conflicts, 1);
+    }
+
+    #[test]
+    fn test_station_sequences_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO station_sequences (station_code, seq_kind, period, last_seq)
+             VALUES ('S1', 'buy', '256912', 3)",
+            [],
+        )
+        .unwrap();
+
+        let last: i64 = conn
+            .query_row(
+                "SELECT last_seq FROM station_sequences WHERE station_code = 'S1' AND seq_kind = 'buy' AND period = '256912'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(last, 3);
+
+        // Legacy sequence tables must be untouched by station numbering.
+        conn.execute(
+            "INSERT INTO doc_sequences (transaction_type, year_month, last_seq)
+             VALUES ('buy', '256912', 7)",
+            [],
+        )
+        .unwrap();
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT last_seq FROM doc_sequences WHERE transaction_type = 'buy' AND year_month = '256912'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 7);
     }
 }

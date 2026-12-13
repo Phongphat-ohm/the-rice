@@ -149,3 +149,20 @@
 | `save_export_file` | Auth | บันทึกไฟล์ `.pdf`/`.xlsx`/`.csv` ลงโฟลเดอร์ `exports/` (ตัด path traversal ด้วย `file_name()`) |
 | `open_file_in_os` | Auth | เปิดไฟล์ `.pdf`/`.xlsx`/`.csv` ด้วยโปรแกรมเริ่มต้นของ Windows (`cmd /C start`) |
 | `reset_system` | Admin + ยืนยันรหัสผ่าน | สร้าง `therice_prereset_*.db` แล้วล้างข้อมูลแบบ `transactions_only` หรือ `factory_reset` |
+
+
+---
+
+## 5. Cargo Workspace (Phase 1–2)
+
+Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
+
+| Crate | หน้าที่ |
+| :--- | :--- |
+| `crates/the-rice-core` | Logic ที่ไม่ผูก Tauri/SQLite: `calculator`, `milling`, `auth` (Argon2 + RBAC + `PERMISSIONS`), `models` (DTO), `validation`, `sync_rules` (State Machine และ Hybrid Conflict Policy) |
+| `src-tauri` | แอป Desktop: SQLite, migrations, Tauri IPC commands, การเชื่อมต่อ RBAC กับฐานข้อมูล |
+| `crates/the-rice-server` | ฝั่ง Cloud (Phase 3+): ปัจจุบันมี PostgreSQL schema (`migrations/0001_init.sql`) และชุดทดสอบ Migration |
+
+ข้อผิดพลาดใน core ใช้ `CoreError` แล้วแปลงเป็น `AppError` ผ่าน `From<CoreError>` ทำให้ข้อความและรูปแบบ IPC เหมือนเดิม
+
+รูปแบบเลขที่เอกสารและตาราง Sync ดูที่ [database-schema.md](./database-schema.md#6-ส่วนขยาย-sync-ready-phase-2)

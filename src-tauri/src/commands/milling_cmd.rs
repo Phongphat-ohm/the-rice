@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::commands::warehouse_cmd::record_stock_movement;
-use crate::db::{next_ticket_number, with_transaction, write_audit_log};
+use crate::db::{active_station_code, next_ticket_number_in, with_transaction, write_audit_log};
 use crate::domain::milling::{calculate_milling, round2, MillingOutputCalcInput};
 use crate::error::{AppError, AppResult};
 use crate::security::rbac::require_permission;
@@ -303,7 +303,8 @@ fn start_milling_batch_inner(
     }
 
     let now = Local::now().to_rfc3339();
-    let batch_no = next_ticket_number(tx, "mill")?;
+    let station_code = active_station_code(tx);
+    let batch_no = next_ticket_number_in(tx, "mill", station_code.as_deref())?;
     let remarks = req.remarks.trim().to_string();
 
     let (status, completed_at, total_out, milled_kg, loss_kg, loss_pct, yield_pct, milled_pct) =

@@ -118,7 +118,20 @@ where
 }
 
 /// Generate atomic Thai Buddhist Year-Month running number e.g. BUY-256912-0001
+/// (legacy path; station-aware callers use `next_ticket_number_in`).
 pub fn next_ticket_number(conn: &Connection, transaction_type: &str) -> AppResult<String> {
+    next_ticket_number_in(conn, transaction_type, None)
+}
+
+/// Station-aware variant: when a device is configured for Online Sync with a
+/// station code (e.g. `S1`), counters live in `station_sequences` and the
+/// document number embeds the station: `BUY-S1-256912-0001`, so two stations
+/// counting offline concurrently can never collide.
+pub fn next_ticket_number_in(
+    conn: &Connection,
+    transaction_type: &str,
+    station_code: Option<&str>,
+) -> AppResult<String> {
     let now = Local::now();
     let thai_year = now.year() + 543;
     let year_month = format!("{:04}{:02}", thai_year, now.month());
@@ -136,6 +149,24 @@ pub fn next_ticket_number(conn: &Connection, transaction_type: &str) -> AppResul
             |row| row.get(0),
         )
         .unwrap_or_else(|_| default_prefix.to_string());
+    let prefix = prefix.trim().to_string();
+
+    if let Some(station) = station_code.map(str::trim).filter(|s| !s.is_empty()) {
+        conn.execute(
+            "INSERT INTO station_sequences (station_code, seq_kind, period, last_seq)
+             VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(station_code, seq_kind, period)
+             DO UPDATE SET last_seq = last_seq + 1",
+            params![station, transaction_type, year_month],
+        )?;
+        let seq: i64 = conn.query_row(
+            "SELECT last_seq FROM station_sequences
+             WHERE station_code = ?1 AND seq_kind = ?2 AND period = ?3",
+            params![station, transaction_type, year_month],
+            |row| row.get(0),
+        )?;
+        return Ok(format!("{}-{}-{}-{:04}", prefix, station, year_month, seq));
+    }
 
     conn.execute(
         "INSERT INTO doc_sequences (transaction_type, year_month, last_seq)
@@ -151,12 +182,36 @@ pub fn next_ticket_number(conn: &Connection, transaction_type: &str) -> AppResul
         |row| row.get(0),
     )?;
 
-    Ok(format!("{}-{}-{:04}", prefix.trim(), year_month, seq))
+    Ok(format!("{}-{}-{:04}", prefix, year_month, seq))
 }
 
 /// Generate daily short queue code e.g. Q001, Q002, ...
 pub fn next_queue_code(conn: &Connection) -> AppResult<String> {
+    next_queue_code_in(conn, None)
+}
+
+/// Station-aware queue code: `S1-Q001` under Online Sync mode, plain `Q001`
+/// otherwise. Daily counters for a station live in `station_sequences`.
+pub fn next_queue_code_in(conn: &Connection, station_code: Option<&str>) -> AppResult<String> {
     let today = Local::now().format("%Y-%m-%d").to_string();
+
+    if let Some(station) = station_code.map(str::trim).filter(|s| !s.is_empty()) {
+        conn.execute(
+            "INSERT INTO station_sequences (station_code, seq_kind, period, last_seq)
+             VALUES (?1, 'queue', ?2, 1)
+             ON CONFLICT(station_code, seq_kind, period)
+             DO UPDATE SET last_seq = last_seq + 1",
+            params![station, today],
+        )?;
+        let seq: i64 = conn.query_row(
+            "SELECT last_seq FROM station_sequences
+             WHERE station_code = ?1 AND seq_kind = 'queue' AND period = ?2",
+            params![station, today],
+            |row| row.get(0),
+        )?;
+        return Ok(format!("{}-Q{:03}", station, seq));
+    }
+
     conn.execute(
         "INSERT INTO queue_sequences (queue_date, last_seq)
          VALUES (?1, 1)
@@ -171,6 +226,34 @@ pub fn next_queue_code(conn: &Connection) -> AppResult<String> {
     )?;
     Ok(format!("Q{:03}", seq))
 }
+
+/// Read the active station code from `device_config`: only meaningful while
+/// the device runs in `online` mode with a non-empty station code. Offline
+/// devices fall back to legacy global numbering.
+pub fn active_station_code(conn: &Connection) -> Option<String> {
+    conn.query_row(
+        "SELECT mode, station_code FROM device_config WHERE id = 1",
+        [],
+        |row| {
+            let mode: String = row.get(0)?;
+            let station: String = row.get(1)?;
+            Ok((mode, station))
+        },
+    )
+    .ok()
+    .and_then(|(mode, station)| {
+        let station = station.trim().to_string();
+        if mode == "online" && !station.is_empty() {
+            Some(station)
+        } else {
+            None
+        }
+    })
+}
+
+/// Normalize a queue/search code input (`S1-Q001` / `Q001` / bare `1`). Single
+/// implementation lives in the shared core so desktop and server agree.
+pub use the_rice_core::validation::normalize_queue_code_query as normalize_queue_search;
 
 pub fn write_audit_log(
     conn: &Connection,
@@ -344,5 +427,88 @@ mod tests {
         );
         assert!(parse_date_lower_bound("31-12-2026").is_err());
         assert!(parse_date_exclusive_upper_bound("not-a-date").is_err());
+    }
+
+    #[test]
+    fn test_station_scoped_numbering_isolated_from_legacy() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_station_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        assert_eq!(active_station_code(&conn), None);
+
+        // Offline defaults unchanged.
+        let plain_ticket = next_ticket_number_in(&conn, "buy", None).unwrap();
+        assert_eq!(plain_ticket, "BUY-256912-0001");
+        let plain_queue = next_queue_code_in(&conn, None).unwrap();
+        assert_eq!(plain_queue, "Q001");
+
+        // Station numbering increments independently.
+        let s1_t1 = next_ticket_number_in(&conn, "buy", Some("S1")).unwrap();
+        let s1_t2 = next_ticket_number_in(&conn, "buy", Some("S1")).unwrap();
+        let s1_q1 = next_queue_code_in(&conn, Some("S1")).unwrap();
+        let s1_q2 = next_queue_code_in(&conn, Some("S1")).unwrap();
+        assert_eq!(s1_t1, "BUY-S1-256912-0001");
+        assert_eq!(s1_t2, "BUY-S1-256912-0002");
+        assert_eq!(s1_q1, "S1-Q001");
+        assert_eq!(s1_q2, "S1-Q002");
+
+        // Legacy counters untouched by station activity.
+        let legacy_seq: i64 = conn
+            .query_row(
+                "SELECT last_seq FROM doc_sequences WHERE transaction_type = 'buy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_seq, 1);
+        let queue_seq: i64 = conn
+            .query_row(
+                "SELECT last_seq FROM queue_sequences",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(queue_seq, 1);
+
+        // A second station counts from its own zero point.
+        let s2_t1 = next_ticket_number_in(&conn, "buy", Some("S2")).unwrap();
+        assert_eq!(s2_t1, "BUY-S2-256912-0001");
+
+        // Online mode + station flips the default numbering path.
+        conn.execute(
+            "UPDATE device_config SET mode = 'online', station_code = 'S1', updated_at = ?1 WHERE id = 1",
+            params![Local::now().to_rfc3339()],
+        )
+        .unwrap();
+        assert_eq!(active_station_code(&conn).as_deref(), Some("S1"));
+        let next_default = next_ticket_number_in(&conn, "buy", active_station_code(&conn).as_deref()).unwrap();
+        assert_eq!(next_default, "BUY-S1-256912-0003");
+
+        // Offline mode drops back to the legacy path.
+        conn.execute(
+            "UPDATE device_config SET mode = 'offline', station_code = 'S1', updated_at = ?1 WHERE id = 1",
+            params![Local::now().to_rfc3339()],
+        )
+        .unwrap();
+        assert_eq!(active_station_code(&conn), None);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_normalize_queue_search() {
+        assert_eq!(normalize_queue_search("1"), "Q001");
+        assert_eq!(normalize_queue_search("12"), "Q012");
+        assert_eq!(normalize_queue_search("Q001"), "Q001");
+        assert_eq!(normalize_queue_search("S1-Q001"), "Q001");
+        assert_eq!(normalize_queue_search("s2-Q5"), "Q005");
+        assert_eq!(normalize_queue_search("S1-"), "S1-");
+        assert_eq!(normalize_queue_search("BUY-256912-0001"), "BUY-256912-0001");
+        assert_eq!(normalize_queue_search(" ABC "), "ABC");
     }
 }

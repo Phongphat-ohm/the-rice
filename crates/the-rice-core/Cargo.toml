@@ -12,3 +12,4 @@ thiserror.workspace = true
 argon2.workspace = true
 rand_core.workspace = true
 chrono.workspace = true
+uuid.workspace = true
