@@ -380,6 +380,28 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         params![operator_role_id],
     )?;
 
+    // Backfill legacy rows that have product_id IS NULL by matching current product name
+    // so renaming a product never splits historical stock or milling records.
+    conn.execute_batch(
+        "
+        UPDATE stock_movements
+        SET product_id = (SELECT p.id FROM products p WHERE p.name = stock_movements.product_name_snapshot LIMIT 1)
+        WHERE product_id IS NULL;
+
+        UPDATE weigh_tickets
+        SET product_id = (SELECT p.id FROM products p WHERE p.name = weigh_tickets.product_name_snapshot LIMIT 1)
+        WHERE product_id IS NULL;
+
+        UPDATE milling_inputs
+        SET product_id = (SELECT p.id FROM products p WHERE p.name = milling_inputs.product_name_snapshot LIMIT 1)
+        WHERE product_id IS NULL;
+
+        UPDATE milling_outputs
+        SET product_id = (SELECT p.id FROM products p WHERE p.name = milling_outputs.product_name_snapshot LIMIT 1)
+        WHERE product_id IS NULL;
+        ",
+    )?;
+
     migrate_sync_metadata(conn)?;
     migrate_sync_infrastructure(conn)?;
     migrate_station_sequences(conn)?;

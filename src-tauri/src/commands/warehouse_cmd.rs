@@ -180,33 +180,63 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
     })
 }
 
+fn resolve_product_for_movement(
+    conn: &Connection,
+    product_id: Option<i64>,
+    fallback_name: &str,
+    fallback_category: &str,
+) -> (Option<i64>, String, String) {
+    if let Some(pid) = product_id {
+        if let Ok((name, cat)) = conn.query_row(
+            "SELECT name, category FROM products WHERE id = ?1",
+            params![pid],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        ) {
+            return (Some(pid), name, cat);
+        }
+    }
+    let trimmed = fallback_name.trim();
+    if !trimmed.is_empty() {
+        if let Ok((pid, name, cat)) = conn.query_row(
+            "SELECT id, name, category FROM products WHERE name = ?1 LIMIT 1",
+            params![trimmed],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        ) {
+            return (Some(pid), name, cat);
+        }
+    }
+    (product_id, trimmed.to_string(), fallback_category.trim().to_string())
+}
+
 pub(crate) fn query_warehouse_stock_summary(
     conn: &Connection,
     warehouse_id: Option<i64>,
 ) -> AppResult<Vec<WarehouseStockRow>> {
     let sql = if warehouse_id.is_some() {
         "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                m.product_id,
-                COALESCE(p.name, MAX(m.product_name_snapshot)),
-                COALESCE(p.category, MAX(m.product_category_snapshot)),
+                COALESCE(m.product_id, p_name.id) AS eff_product_id,
+                COALESCE(p.name, p_name.name, MAX(m.product_name_snapshot)),
+                COALESCE(p.category, p_name.category, MAX(m.product_category_snapshot)),
                 ROUND(SUM(m.quantity_kg), 2) AS total_kg
          FROM stock_movements m
          LEFT JOIN warehouses w ON w.id = m.warehouse_id
          LEFT JOIN products p ON p.id = m.product_id
+         LEFT JOIN products p_name ON m.product_id IS NULL AND p_name.name = m.product_name_snapshot
          WHERE m.warehouse_id = ?1
-         GROUP BY m.warehouse_id, COALESCE(CAST(m.product_id AS TEXT), 'name:' || m.product_name_snapshot)
+         GROUP BY m.warehouse_id, COALESCE(CAST(COALESCE(m.product_id, p_name.id) AS TEXT), 'name:' || m.product_name_snapshot)
          HAVING ABS(SUM(m.quantity_kg)) > 0.001
          ORDER BY m.warehouse_id ASC, total_kg DESC"
     } else {
         "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                m.product_id,
-                COALESCE(p.name, MAX(m.product_name_snapshot)),
-                COALESCE(p.category, MAX(m.product_category_snapshot)),
+                COALESCE(m.product_id, p_name.id) AS eff_product_id,
+                COALESCE(p.name, p_name.name, MAX(m.product_name_snapshot)),
+                COALESCE(p.category, p_name.category, MAX(m.product_category_snapshot)),
                 ROUND(SUM(m.quantity_kg), 2) AS total_kg
          FROM stock_movements m
          LEFT JOIN warehouses w ON w.id = m.warehouse_id
          LEFT JOIN products p ON p.id = m.product_id
-         GROUP BY m.warehouse_id, COALESCE(CAST(m.product_id AS TEXT), 'name:' || m.product_name_snapshot)
+         LEFT JOIN products p_name ON m.product_id IS NULL AND p_name.name = m.product_name_snapshot
+         GROUP BY m.warehouse_id, COALESCE(CAST(COALESCE(m.product_id, p_name.id) AS TEXT), 'name:' || m.product_name_snapshot)
          HAVING ABS(SUM(m.quantity_kg)) > 0.001
          ORDER BY m.warehouse_id ASC, total_kg DESC"
     };
@@ -318,15 +348,21 @@ pub fn adjust_stock(state: State<AppState>, req: AdjustStockRequest) -> AppResul
 
     with_transaction(&mut conn, &state.paths.logs_dir, "ADJUST_STOCK", &user.username, |tx| {
         let wh_name = get_warehouse_name(tx, req.warehouse_id)?;
+        let (pid, prod_name, prod_cat) = resolve_product_for_movement(
+            tx,
+            req.product_id,
+            &req.product_name,
+            &req.product_category,
+        );
         let ref_no = format!("ADJ-{}", Local::now().format("%Y%m%d%H%M%S"));
 
         record_stock_movement(
             tx,
             req.warehouse_id,
             &wh_name,
-            req.product_id,
-            req.product_name.trim(),
-            req.product_category.trim(),
+            pid,
+            &prod_name,
+            &prod_cat,
             "adjust",
             req.quantity_kg,
             &ref_no,
@@ -368,15 +404,21 @@ pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppR
     with_transaction(&mut conn, &state.paths.logs_dir, "TRANSFER_STOCK", &user.username, |tx| {
         let from_name = get_warehouse_name(tx, req.from_warehouse_id)?;
         let to_name = get_warehouse_name(tx, req.to_warehouse_id)?;
+        let (pid, prod_name, prod_cat) = resolve_product_for_movement(
+            tx,
+            req.product_id,
+            &req.product_name,
+            &req.product_category,
+        );
         let ref_no = format!("TRF-{}", Local::now().format("%Y%m%d%H%M%S"));
 
         record_stock_movement(
             tx,
             req.from_warehouse_id,
             &from_name,
-            req.product_id,
-            req.product_name.trim(),
-            req.product_category.trim(),
+            pid,
+            &prod_name,
+            &prod_cat,
             "transfer_out",
             -req.quantity_kg,
             &ref_no,
@@ -388,9 +430,9 @@ pub fn transfer_stock(state: State<AppState>, req: TransferStockRequest) -> AppR
             tx,
             req.to_warehouse_id,
             &to_name,
-            req.product_id,
-            req.product_name.trim(),
-            req.product_category.trim(),
+            pid,
+            &prod_name,
+            &prod_cat,
             "transfer_in",
             req.quantity_kg,
             &ref_no,
@@ -516,6 +558,82 @@ mod tests {
         assert_eq!(rows[0].product_id, Some(prod_id));
         assert_eq!(rows[0].product_name, "ข้าวเปลือกหอมมะลิ 105 (คัดพิเศษ)");
         assert_eq!(rows[0].total_kg, 7500.0);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_legacy_null_product_id_backfill_and_rename_stays_merged() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_wh_legacy_null_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        conn.execute(
+            "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+             VALUES ('WH01', 'โกดัง 1', '', 500, 1, '2026-01-01')",
+            [],
+        )
+        .unwrap();
+        let wh_id = conn.last_insert_rowid();
+
+        conn.execute(
+            "INSERT INTO products (code, name, category, default_price, default_price_unit, default_warehouse_id, is_active, created_at)
+             VALUES ('P001', 'ข้าวเปลือก กข6', 'paddy', 14.0, 'kg', ?1, 1, '2026-01-01')",
+            params![wh_id],
+        )
+        .unwrap();
+        let prod_id = conn.last_insert_rowid();
+
+        // Simulate legacy stock_movements row with product_id = NULL
+        record_stock_movement(
+            &conn,
+            wh_id,
+            "โกดัง 1",
+            None,
+            "ข้าวเปลือก กข6",
+            "paddy",
+            "in",
+            8000.0,
+            "BUY-OLD-1",
+            "",
+            "admin",
+        )
+        .unwrap();
+
+        // Re-running migrations backfills product_id from products.name
+        crate::db::migrations::run_migrations(&conn).unwrap();
+
+        // Rename product in master table
+        conn.execute(
+            "UPDATE products SET name = 'ข้าวเปลือก กข6 (ใหม่)' WHERE id = ?1",
+            params![prod_id],
+        )
+        .unwrap();
+
+        record_stock_movement(
+            &conn,
+            wh_id,
+            "โกดัง 1",
+            Some(prod_id),
+            "ข้าวเปลือก กข6 (ใหม่)",
+            "paddy",
+            "out",
+            -1500.0,
+            "SELL-NEW-1",
+            "",
+            "admin",
+        )
+        .unwrap();
+
+        let rows = query_warehouse_stock_summary(&conn, Some(wh_id)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].product_id, Some(prod_id));
+        assert_eq!(rows[0].product_name, "ข้าวเปลือก กข6 (ใหม่)");
+        assert_eq!(rows[0].total_kg, 6500.0);
 
         drop(conn);
         let _ = fs::remove_dir_all(tmp);

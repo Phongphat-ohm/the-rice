@@ -98,11 +98,17 @@ export function WarehousePage({ user }: { user: SessionUser }) {
   );
 
   const chartData = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, { name: string; tons: number }>();
     for (const r of stockRows) {
-      map.set(r.product_name, (map.get(r.product_name) ?? 0) + r.total_tons);
+      const key = r.product_id != null ? `id:${r.product_id}` : `name:${r.product_name}`;
+      const prev = map.get(key);
+      if (prev) {
+        prev.tons += r.total_tons;
+      } else {
+        map.set(key, { name: r.product_name, tons: r.total_tons });
+      }
     }
-    return Array.from(map.entries()).map(([name, tons]) => ({
+    return Array.from(map.values()).map(({ name, tons }) => ({
       name,
       tons: Math.round(tons * 100) / 100,
     }));
@@ -487,7 +493,7 @@ export function WarehousePage({ user }: { user: SessionUser }) {
         <DataTable
           data={stockRows}
           columns={stockColumns}
-          rowKey={(r, i) => `${r.warehouse_id}-${r.product_name}-${i}`}
+          rowKey={(r) => `${r.warehouse_id}-${r.product_id ?? r.product_name}`}
           loading={loading}
           searchPlaceholder="ค้นหาชื่อโกดังหรือชื่อสินค้า..."
           emptyText="ยังไม่มีสินค้าคงเหลือในโกดัง"

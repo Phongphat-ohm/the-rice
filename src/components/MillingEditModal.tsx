@@ -95,12 +95,15 @@ export function MillingEditModal({
     setReason("");
   }, [batch]);
 
-  // Original input totals per (warehouseId, productName) so effective available stock = currentStock + originalWithdrawn
+  const makeStockKey = (whId: number | "", prodId: number | null, prodName: string) =>
+    `${whId}::${prodId != null ? `id:${prodId}` : `name:${prodName}`}`;
+
+  // Original input totals per (warehouseId, productId/name) so effective available stock = currentStock + originalWithdrawn
   const originalInputMap = useMemo(() => {
     const map = new Map<string, number>();
     if (!batch) return map;
     for (const inp of batch.inputs ?? []) {
-      const k = `${inp.warehouse_id}::${inp.product_name_snapshot}`;
+      const k = makeStockKey(inp.warehouse_id, inp.product_id, inp.product_name_snapshot);
       map.set(k, (map.get(k) ?? 0) + inp.quantity_kg);
     }
     return map;
@@ -109,7 +112,7 @@ export function MillingEditModal({
   const stockLookup = useMemo(() => {
     const map = new Map<string, WarehouseStockRow>();
     for (const s of stockRows) {
-      map.set(`${s.warehouse_id}::${s.product_name}`, s);
+      map.set(makeStockKey(s.warehouse_id, s.product_id, s.product_name), s);
     }
     return map;
   }, [stockRows]);
@@ -118,7 +121,7 @@ export function MillingEditModal({
     const map = new Map<string, number>();
     for (const row of inputs) {
       if (row.warehouseId === "" || !row.productName) continue;
-      const k = `${row.warehouseId}::${row.productName}`;
+      const k = makeStockKey(row.warehouseId, row.productId, row.productName);
       map.set(k, (map.get(k) ?? 0) + (parseFloat(row.quantityKg) || 0));
     }
     return map;

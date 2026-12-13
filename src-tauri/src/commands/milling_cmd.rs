@@ -72,15 +72,43 @@ fn resolve_product_snapshot(
     Ok((product_id, name, cat))
 }
 
-fn get_available_stock_kg(conn: &Connection, warehouse_id: i64, product_name: &str) -> AppResult<f64> {
-    let qty: f64 = conn.query_row(
-        "SELECT COALESCE(SUM(quantity_kg), 0.0)
-         FROM stock_movements
-         WHERE warehouse_id = ?1 AND product_name_snapshot = ?2",
-        params![warehouse_id, product_name],
-        |r| r.get(0),
-    )?;
+fn product_stock_key(product_id: Option<i64>, product_name: &str) -> String {
+    match product_id {
+        Some(pid) => format!("id:{pid}"),
+        None => format!("name:{product_name}"),
+    }
+}
+
+fn get_available_stock_kg_by_product(
+    conn: &Connection,
+    warehouse_id: i64,
+    product_id: Option<i64>,
+    product_name: &str,
+) -> AppResult<f64> {
+    let qty: f64 = if let Some(pid) = product_id {
+        conn.query_row(
+            "SELECT COALESCE(SUM(quantity_kg), 0.0)
+             FROM stock_movements
+             WHERE warehouse_id = ?1
+               AND (product_id = ?2 OR (product_id IS NULL AND product_name_snapshot = ?3))",
+            params![warehouse_id, pid, product_name],
+            |r| r.get(0),
+        )?
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(SUM(quantity_kg), 0.0)
+             FROM stock_movements
+             WHERE warehouse_id = ?1 AND product_name_snapshot = ?2",
+            params![warehouse_id, product_name],
+            |r| r.get(0),
+        )?
+    };
     Ok(qty)
+}
+
+#[cfg(test)]
+fn get_available_stock_kg(conn: &Connection, warehouse_id: i64, product_name: &str) -> AppResult<f64> {
+    get_available_stock_kg_by_product(conn, warehouse_id, None, product_name)
 }
 
 fn fetch_inputs_for_batch(conn: &Connection, batch_id: i64) -> AppResult<Vec<MillingInputItem>> {
@@ -216,7 +244,7 @@ fn start_milling_batch_inner(
     }
 
     let mut resolved_inputs = Vec::with_capacity(req.inputs.len());
-    let mut demand_map: HashMap<(i64, String), (String, f64)> = HashMap::new();
+    let mut demand_map: HashMap<(i64, String), (String, Option<i64>, String, f64)> = HashMap::new();
     let mut total_input_kg = 0.0;
 
     for row in &req.inputs {
@@ -235,10 +263,11 @@ fn start_milling_batch_inner(
         let qty = round2(row.quantity_kg);
         total_input_kg += qty;
 
+        let key = product_stock_key(pid, &prod_name);
         let entry = demand_map
-            .entry((row.warehouse_id, prod_name.clone()))
-            .or_insert_with(|| (wh_name.clone(), 0.0));
-        entry.1 += qty;
+            .entry((row.warehouse_id, key))
+            .or_insert_with(|| (wh_name.clone(), pid, prod_name.clone(), 0.0));
+        entry.3 += qty;
 
         resolved_inputs.push(ResolvedLine {
             warehouse_id: row.warehouse_id,
@@ -252,9 +281,9 @@ fn start_milling_batch_inner(
 
     total_input_kg = round2(total_input_kg);
 
-    // Strict stock block check across aggregated (warehouse_id, product_name) pairs.
-    for ((wh_id, prod_name), (wh_name, needed_kg)) in &demand_map {
-        let available_kg = get_available_stock_kg(tx, *wh_id, prod_name)?;
+    // Strict stock block check across aggregated (warehouse_id, product_id/name) pairs.
+    for ((wh_id, _), (wh_name, pid, prod_name, needed_kg)) in &demand_map {
+        let available_kg = get_available_stock_kg_by_product(tx, *wh_id, *pid, prod_name)?;
         if available_kg + 1e-6 < *needed_kg {
             return Err(AppError::Validation(format!(
                 "สต็อก \"{}\" ในโกดัง \"{}\" ไม่เพียงพอ (คงเหลือ {:.2} กก., ต้องการเบิก {:.2} กก.)",
@@ -766,36 +795,41 @@ fn edit_milling_batch_inner(
     }
     total_input_kg = round2(total_input_kg);
 
-    // Compute input stock deltas per (warehouse_id, product_name)
+    // Compute input stock deltas per (warehouse_id, product_id/name)
     type StockKey = (i64, String);
-    let mut old_in_map: HashMap<StockKey, (String, Option<i64>, String, f64)> = HashMap::new();
+    type StockAgg = (String, Option<i64>, String, String, f64); // (wh_name, pid, prod_name, cat, qty)
+    let mut old_in_map: HashMap<StockKey, StockAgg> = HashMap::new();
     for inp in &before.inputs {
+        let pkey = product_stock_key(inp.product_id, &inp.product_name_snapshot);
         let e = old_in_map
-            .entry((inp.warehouse_id, inp.product_name_snapshot.clone()))
+            .entry((inp.warehouse_id, pkey))
             .or_insert_with(|| {
                 (
                     inp.warehouse_name_snapshot.clone(),
                     inp.product_id,
+                    inp.product_name_snapshot.clone(),
                     inp.product_category_snapshot.clone(),
                     0.0,
                 )
             });
-        e.3 = round2(e.3 + inp.quantity_kg);
+        e.4 = round2(e.4 + inp.quantity_kg);
     }
 
-    let mut new_in_map: HashMap<StockKey, (String, Option<i64>, String, f64)> = HashMap::new();
+    let mut new_in_map: HashMap<StockKey, StockAgg> = HashMap::new();
     for inp in &resolved_inputs {
+        let pkey = product_stock_key(inp.product_id, &inp.product_name);
         let e = new_in_map
-            .entry((inp.warehouse_id, inp.product_name.clone()))
+            .entry((inp.warehouse_id, pkey))
             .or_insert_with(|| {
                 (
                     inp.warehouse_name.clone(),
                     inp.product_id,
+                    inp.product_name.clone(),
                     inp.product_category.clone(),
                     0.0,
                 )
             });
-        e.3 = round2(e.3 + inp.quantity_kg);
+        e.4 = round2(e.4 + inp.quantity_kg);
     }
 
     let mut all_in_keys: Vec<StockKey> = old_in_map
@@ -808,19 +842,19 @@ fn edit_milling_batch_inner(
 
     // Strict stock block check whenever new input withdrawal exceeds old withdrawal.
     for key in &all_in_keys {
-        let old_q = old_in_map.get(key).map(|v| v.3).unwrap_or(0.0);
-        let new_q = new_in_map.get(key).map(|v| v.3).unwrap_or(0.0);
+        let old_q = old_in_map.get(key).map(|v| v.4).unwrap_or(0.0);
+        let new_q = new_in_map.get(key).map(|v| v.4).unwrap_or(0.0);
         let extra_needed = round2(new_q - old_q);
         if extra_needed > 1e-6 {
-            let available = get_available_stock_kg(tx, key.0, &key.1)?;
+            let (wh_name, pid, prod_name) = new_in_map
+                .get(key)
+                .map(|v| (v.0.as_str(), v.1, v.2.as_str()))
+                .unwrap_or(("โกดัง", None, key.1.as_str()));
+            let available = get_available_stock_kg_by_product(tx, key.0, pid, prod_name)?;
             if available + 1e-6 < extra_needed {
-                let wh_name = new_in_map
-                    .get(key)
-                    .map(|v| v.0.as_str())
-                    .unwrap_or("โกดัง");
                 return Err(AppError::Validation(format!(
                     "สต็อก \"{}\" ในโกดัง \"{}\" ไม่เพียงพอสำหรับการเพิ่มยอดเบิก (คงเหลือ {:.2} กก., ต้องการเบิกเพิ่ม {:.2} กก.)",
-                    key.1, wh_name, available, extra_needed
+                    prod_name, wh_name, available, extra_needed
                 )));
             }
         }
@@ -884,20 +918,20 @@ fn edit_milling_batch_inner(
     for key in &all_in_keys {
         let old_entry = old_in_map.get(key);
         let new_entry = new_in_map.get(key);
-        let old_q = old_entry.map(|v| v.3).unwrap_or(0.0);
-        let new_q = new_entry.map(|v| v.3).unwrap_or(0.0);
+        let old_q = old_entry.map(|v| v.4).unwrap_or(0.0);
+        let new_q = new_entry.map(|v| v.4).unwrap_or(0.0);
         let movement_delta = round2(old_q - new_q);
         if movement_delta.abs() > 1e-6 {
-            let (wh_name, pid, cat) = new_entry
+            let (wh_name, pid, prod_name, cat) = new_entry
                 .or(old_entry)
-                .map(|v| (v.0.as_str(), v.1, v.2.as_str()))
+                .map(|v| (v.0.as_str(), v.1, v.2.as_str(), v.3.as_str()))
                 .unwrap();
             record_stock_movement(
                 tx,
                 key.0,
                 wh_name,
                 pid,
-                &key.1,
+                prod_name,
                 cat,
                 "adjust",
                 movement_delta,
@@ -933,34 +967,38 @@ fn edit_milling_batch_inner(
 
     // If completed, post stock adjustment movements for output deltas and replace milling_outputs.
     if let Some((out_lines, calc)) = resolved_outputs {
-        let mut old_out_map: HashMap<StockKey, (String, Option<i64>, String, f64)> = HashMap::new();
+        let mut old_out_map: HashMap<StockKey, StockAgg> = HashMap::new();
         for o in &before.outputs {
+            let pkey = product_stock_key(o.product_id, &o.product_name_snapshot);
             let e = old_out_map
-                .entry((o.warehouse_id, o.product_name_snapshot.clone()))
+                .entry((o.warehouse_id, pkey))
                 .or_insert_with(|| {
                     (
                         o.warehouse_name_snapshot.clone(),
                         o.product_id,
+                        o.product_name_snapshot.clone(),
                         o.product_category_snapshot.clone(),
                         0.0,
                     )
                 });
-            e.3 = round2(e.3 + o.quantity_kg);
+            e.4 = round2(e.4 + o.quantity_kg);
         }
 
-        let mut new_out_map: HashMap<StockKey, (String, Option<i64>, String, f64)> = HashMap::new();
+        let mut new_out_map: HashMap<StockKey, StockAgg> = HashMap::new();
         for o in &out_lines {
+            let pkey = product_stock_key(o.product_id, &o.product_name);
             let e = new_out_map
-                .entry((o.warehouse_id, o.product_name.clone()))
+                .entry((o.warehouse_id, pkey))
                 .or_insert_with(|| {
                     (
                         o.warehouse_name.clone(),
                         o.product_id,
+                        o.product_name.clone(),
                         o.product_category.clone(),
                         0.0,
                     )
                 });
-            e.3 = round2(e.3 + o.quantity_kg);
+            e.4 = round2(e.4 + o.quantity_kg);
         }
 
         let mut all_out_keys: Vec<StockKey> = old_out_map
@@ -974,20 +1012,20 @@ fn edit_milling_batch_inner(
         for key in &all_out_keys {
             let old_entry = old_out_map.get(key);
             let new_entry = new_out_map.get(key);
-            let old_q = old_entry.map(|v| v.3).unwrap_or(0.0);
-            let new_q = new_entry.map(|v| v.3).unwrap_or(0.0);
+            let old_q = old_entry.map(|v| v.4).unwrap_or(0.0);
+            let new_q = new_entry.map(|v| v.4).unwrap_or(0.0);
             let movement_delta = round2(new_q - old_q);
             if movement_delta.abs() > 1e-6 {
-                let (wh_name, pid, cat) = new_entry
+                let (wh_name, pid, prod_name, cat) = new_entry
                     .or(old_entry)
-                    .map(|v| (v.0.as_str(), v.1, v.2.as_str()))
+                    .map(|v| (v.0.as_str(), v.1, v.2.as_str(), v.3.as_str()))
                     .unwrap();
                 record_stock_movement(
                     tx,
                     key.0,
                     wh_name,
                     pid,
-                    &key.1,
+                    prod_name,
                     cat,
                     "adjust",
                     movement_delta,
