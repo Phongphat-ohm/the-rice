@@ -402,9 +402,221 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         ",
     )?;
 
+    migrate_custom_milling_schema(conn)?;
     migrate_sync_metadata(conn)?;
     migrate_sync_infrastructure(conn)?;
     migrate_station_sequences(conn)?;
+
+    Ok(())
+}
+
+/// Additive, non-destructive Phase 1 Custom Rice Milling schema:
+/// - Extends `warehouses` with `warehouse_kind ('mill' | 'custody')`
+/// - Creates all 7 `custom_milling_*` tables matching PostgreSQL `0003_custom_milling.sql`
+/// - Seeds a default Custody Warehouse (`CUSTODY`) when none exists yet
+fn migrate_custom_milling_schema(conn: &Connection) -> AppResult<()> {
+    if !column_exists(conn, "warehouses", "warehouse_kind") {
+        conn.execute(
+            "ALTER TABLE warehouses ADD COLUMN warehouse_kind TEXT NOT NULL DEFAULT 'mill'",
+            [],
+        )?;
+    }
+
+    conn.execute_batch(
+        "
+        CREATE INDEX IF NOT EXISTS idx_warehouses_kind
+            ON warehouses(warehouse_kind);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            phone_normalized TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_customers_phone
+            ON custom_milling_customers(phone_normalized);
+        CREATE INDEX IF NOT EXISTS idx_cm_customers_name
+            ON custom_milling_customers(full_name);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_no TEXT NOT NULL UNIQUE,
+            queue_code TEXT NOT NULL DEFAULT '',
+            public_token TEXT NOT NULL UNIQUE,
+            customer_id INTEGER REFERENCES custom_milling_customers(id),
+            customer_name_snapshot TEXT NOT NULL,
+            customer_phone_snapshot TEXT NOT NULL DEFAULT '',
+            product_id INTEGER REFERENCES products(id),
+            rice_variety_snapshot TEXT NOT NULL,
+            custody_warehouse_id INTEGER REFERENCES warehouses(id),
+            custody_warehouse_name_snapshot TEXT NOT NULL DEFAULT '',
+            paddy_bags INTEGER NOT NULL CHECK (paddy_bags > 0),
+            paddy_weight_kg REAL,
+            milled_rice_kg REAL NOT NULL DEFAULT 0,
+            milled_rice_bags INTEGER,
+            yield_percent REAL,
+            picked_up_kg REAL NOT NULL DEFAULT 0,
+            picked_up_bags INTEGER NOT NULL DEFAULT 0,
+            fee_mode TEXT NOT NULL DEFAULT 'byproduct_exchange'
+                CHECK (fee_mode IN ('paid', 'byproduct_exchange')),
+            fee_unit TEXT NOT NULL DEFAULT 'per_bag'
+                CHECK (fee_unit IN ('per_kg', 'per_bag', 'flat')),
+            fee_rate REAL NOT NULL DEFAULT 0,
+            service_fee REAL NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'unpaid'
+                CHECK (payment_status IN ('unpaid', 'paid', 'waived', 'voided')),
+            payment_method TEXT NOT NULL DEFAULT ''
+                CHECK (payment_method IN ('', 'cash', 'transfer', 'cheque')),
+            payment_reference TEXT NOT NULL DEFAULT '',
+            paid_at TEXT,
+            paid_by TEXT,
+            status TEXT NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued', 'milling', 'ready', 'partial_pickup', 'picked_up', 'voided')),
+            remarks TEXT NOT NULL DEFAULT '',
+            void_reason TEXT,
+            voided_by TEXT,
+            voided_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_orders_status_date
+            ON custom_milling_orders(status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_cm_orders_queue
+            ON custom_milling_orders(queue_code);
+        CREATE INDEX IF NOT EXISTS idx_cm_orders_customer
+            ON custom_milling_orders(customer_id);
+        CREATE INDEX IF NOT EXISTS idx_cm_orders_phone
+            ON custom_milling_orders(customer_phone_snapshot);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_no TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'open'
+                CHECK (status IN ('open', 'completed', 'voided')),
+            started_at TEXT NOT NULL,
+            completed_at TEXT,
+            total_orders INTEGER NOT NULL DEFAULT 0,
+            total_paddy_bags INTEGER NOT NULL DEFAULT 0,
+            weighed_paddy_kg REAL NOT NULL DEFAULT 0,
+            total_milled_rice_kg REAL NOT NULL DEFAULT 0,
+            total_milled_rice_bags INTEGER NOT NULL DEFAULT 0,
+            total_byproducts_kg REAL NOT NULL DEFAULT 0,
+            milled_rice_yield_percent REAL,
+            remarks TEXT NOT NULL DEFAULT '',
+            void_reason TEXT,
+            voided_by TEXT,
+            voided_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_runs_status_date
+            ON custom_milling_runs(status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_bags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES custom_milling_orders(id) ON DELETE CASCADE,
+            bag_index INTEGER NOT NULL CHECK (bag_index > 0),
+            bag_total INTEGER NOT NULL CHECK (bag_total > 0),
+            bag_tag_code TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'waiting'
+                CHECK (status IN ('waiting', 'scanned', 'milled', 'voided')),
+            run_id INTEGER REFERENCES custom_milling_runs(id),
+            scanned_at TEXT,
+            scanned_by TEXT,
+            milled_at TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (order_id, bag_index)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_bags_order
+            ON custom_milling_bags(order_id);
+        CREATE INDEX IF NOT EXISTS idx_cm_bags_status
+            ON custom_milling_bags(status);
+        CREATE INDEX IF NOT EXISTS idx_cm_bags_run
+            ON custom_milling_bags(run_id);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_run_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL REFERENCES custom_milling_runs(id) ON DELETE CASCADE,
+            order_id INTEGER NOT NULL REFERENCES custom_milling_orders(id) ON DELETE CASCADE,
+            scanned_bags INTEGER NOT NULL DEFAULT 0,
+            milled_rice_kg REAL NOT NULL DEFAULT 0,
+            milled_rice_bags INTEGER,
+            completed_at TEXT,
+            completed_by TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (run_id, order_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_run_orders_run
+            ON custom_milling_run_orders(run_id);
+        CREATE INDEX IF NOT EXISTS idx_cm_run_orders_order
+            ON custom_milling_run_orders(order_id);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_byproducts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL REFERENCES custom_milling_runs(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL
+                CHECK (kind IN ('fine_bran', 'coarse_bran', 'broken_rice', 'husk', 'other')),
+            product_id INTEGER REFERENCES products(id),
+            product_name_snapshot TEXT NOT NULL,
+            warehouse_id INTEGER REFERENCES warehouses(id),
+            warehouse_name_snapshot TEXT NOT NULL DEFAULT '',
+            quantity_kg REAL NOT NULL CHECK (quantity_kg > 0),
+            belongs_to_mill INTEGER NOT NULL DEFAULT 1,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_byproducts_run
+            ON custom_milling_byproducts(run_id);
+        CREATE INDEX IF NOT EXISTS idx_cm_byproducts_date
+            ON custom_milling_byproducts(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS custom_milling_pickups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES custom_milling_orders(id) ON DELETE CASCADE,
+            pickup_kg REAL NOT NULL DEFAULT 0 CHECK (pickup_kg >= 0),
+            pickup_bags INTEGER NOT NULL DEFAULT 0 CHECK (pickup_bags >= 0),
+            receiver_name TEXT NOT NULL DEFAULT '',
+            fee_paid REAL NOT NULL DEFAULT 0,
+            payment_method TEXT NOT NULL DEFAULT ''
+                CHECK (payment_method IN ('', 'cash', 'transfer', 'cheque')),
+            payment_reference TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_cm_pickups_order
+            ON custom_milling_pickups(order_id);
+        CREATE INDEX IF NOT EXISTS idx_cm_pickups_date
+            ON custom_milling_pickups(created_at DESC);
+        ",
+    )?;
+
+    // Ensure at least one Custody Warehouse exists so custom milling intake works out of the box.
+    let custody_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM warehouses WHERE warehouse_kind = 'custody'",
+        [],
+        |r| r.get(0),
+    )?;
+    if custody_count == 0 {
+        let code_taken: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM warehouses WHERE code = 'CUSTODY'",
+            [],
+            |r| r.get(0),
+        )?;
+        if code_taken == 0 {
+            let now = Local::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO warehouses (code, name, location, capacity_tons, warehouse_kind, is_active, created_at)
+                 VALUES ('CUSTODY', 'คลังรับฝากสีข้าว', 'จุดรับฝากสีข้าว', 0, 'custody', 1, ?1)",
+                params![now],
+            )?;
+        }
+    }
 
     Ok(())
 }
@@ -423,6 +635,13 @@ const SYNC_ENTITY_TABLES: &[&str] = &[
     "milling_revisions",
     "roles",
     "app_settings",
+    "custom_milling_customers",
+    "custom_milling_orders",
+    "custom_milling_runs",
+    "custom_milling_bags",
+    "custom_milling_run_orders",
+    "custom_milling_byproducts",
+    "custom_milling_pickups",
 ];
 
 /// Non-destructive Phase 2 sync metadata: adds `uuid` (UUIDv7, unique),
@@ -731,6 +950,17 @@ fn migrate_weigh_tickets_payment_status_check(conn: &Connection) -> AppResult<()
         [],
     )?;
 
+    if !column_exists(conn, "milling_batches", "run_id") {
+        conn.execute(
+            "ALTER TABLE milling_batches ADD COLUMN run_id INTEGER REFERENCES custom_milling_runs(id)",
+            [],
+        )?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_milling_batches_run_id ON milling_batches(run_id)",
+        [],
+    )?;
+
     Ok(())
 }
 
@@ -974,5 +1204,111 @@ mod tests {
             )
             .unwrap();
         assert_eq!(legacy, 7);
+    }
+
+    #[test]
+    fn test_custom_milling_tables_and_custody_warehouse_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        run_migrations(&conn).unwrap();
+        // Re-running migrations must remain idempotent.
+        run_migrations(&conn).unwrap();
+
+        for table in [
+            "custom_milling_customers",
+            "custom_milling_orders",
+            "custom_milling_runs",
+            "custom_milling_bags",
+            "custom_milling_run_orders",
+            "custom_milling_byproducts",
+            "custom_milling_pickups",
+        ] {
+            assert!(column_exists(&conn, table, "uuid"), "{table}.uuid missing");
+            assert!(
+                column_exists(&conn, table, "mill_id"),
+                "{table}.mill_id missing"
+            );
+            assert!(
+                column_exists(&conn, table, "version"),
+                "{table}.version missing"
+            );
+            assert!(
+                column_exists(&conn, table, "updated_at"),
+                "{table}.updated_at missing"
+            );
+        }
+
+        // Default Custody Warehouse is seeded once.
+        let (code, name, kind): (String, String, String) = conn
+            .query_row(
+                "SELECT code, name, warehouse_kind FROM warehouses WHERE warehouse_kind = 'custody'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(code, "CUSTODY");
+        assert_eq!(name, "คลังรับฝากสีข้าว");
+        assert_eq!(kind, "custody");
+
+        let custody_total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM warehouses WHERE warehouse_kind = 'custody'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(custody_total, 1);
+
+        // PRAGMA foreign_key_check must return 0 violations.
+        let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let fk_violations: Vec<String> = fk_stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            fk_violations.is_empty(),
+            "foreign_key_check failed: {fk_violations:?}"
+        );
+    }
+
+    #[test]
+    fn test_legacy_v2_db_upgrades_cleanly_to_custom_milling() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a v2.0.0 warehouses table without warehouse_kind
+        conn.execute_batch(
+            "CREATE TABLE warehouses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                location TEXT NOT NULL DEFAULT '',
+                capacity_tons REAL NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
+            VALUES ('WH01', 'โกดังหลัก', 'โซน A', 500, 1, '2026-01-01T08:00:00+07:00');",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let wh01_kind: String = conn
+            .query_row(
+                "SELECT warehouse_kind FROM warehouses WHERE code = 'WH01'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(wh01_kind, "mill");
+
+        let custody_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM warehouses WHERE code = 'CUSTODY' AND warehouse_kind = 'custody'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(custody_exists, 1);
     }
 }

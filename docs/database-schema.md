@@ -1,6 +1,6 @@
-# โครงสร้างฐานข้อมูล (Database Schema — v2.0.0)
+# โครงสร้างฐานข้อมูล (Database Schema — v1.0)
 
-ฐานข้อมูลฝั่ง Desktop ของ **The Rice v2.0.0** ใช้ **SQLite** (แบบ embedded ผ่าน `rusqlite` `0.32` feature `bundled`, `backup`) จัดเก็บที่ `%LOCALAPPDATA%\com.therice.app\db\therice.db` โดยนิยาม Schema และ Migration อยู่ใน `src-tauri/src/db/migrations.rs` และฝั่ง Cloud ใช้ **PostgreSQL 16+** (`crates/the-rice-server/migrations/`)
+ฐานข้อมูลฝั่ง Desktop ของ **The Rice v1.0** ใช้ **SQLite** (แบบ embedded ผ่าน `rusqlite` `0.32` feature `bundled`, `backup`) จัดเก็บที่ `%LOCALAPPDATA%\com.therice.app\db\therice.db` โดยนิยาม Schema และ Migration อยู่ใน `src-tauri/src/db/migrations.rs` และฝั่ง Cloud ใช้ **PostgreSQL 16+** (`crates/the-rice-server/migrations/`)
 
 ---
 
@@ -73,6 +73,7 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 | `name` | `TEXT` | NOT NULL | ชื่อโกดัง |
 | `location` | `TEXT` | DEFAULT `''` | ที่ตั้ง |
 | `capacity_tons` | `REAL` | DEFAULT `0` | ความจุ (ตัน) |
+| `warehouse_kind` | `TEXT` | DEFAULT `'mill'` CHECK (`mill`, `custody`) | ประเภทคลัง (`mill` = สต๊อกโรงสี, `custody` = สต๊อกฝากสีของลูกค้า) |
 | `is_active` | `INTEGER` | DEFAULT `1` | สถานะใช้งาน |
 | `created_at` | `TEXT` | NOT NULL | เวลาสร้าง |
 
@@ -183,4 +184,23 @@ stock_movements   weigh_tickets ─┴──► companies (company_id)
 ### 6.4 PostgreSQL (`crates/the-rice-server/migrations/`)
 - `0001_init.sql` (Phase 2): Schema ฝั่ง Cloud ใช้ `UUID` เป็นคีย์หลักและมี `mill_id` ในทุกตารางธุรกิจ น้ำหนักและเงินใช้ `NUMERIC` ตารางเพิ่มเติม: `mills`, `devices` (`UNIQUE (mill_id, station_code)`), `refresh_tokens`, `sync_events` (`seq BIGSERIAL` เป็น Cursor สำหรับ Pull), `sync_conflicts`
 - `0002_phase3_server_support.sql` (Phase 3): Additive migration เพิ่มตาราง `user_permission_overrides` (RBAC grant/deny ต่อผู้ใช้ตรงกับ Desktop), คอลัมน์ `app_settings.auto_open_queue_slip`, คอลัมน์ `refresh_tokens.family_id` (สำหรับตรวจ Refresh Token Reuse Detection) และ `uq_sync_conflicts_mill_event` (`UNIQUE (mill_id, event_id)`)
+- `0003_custom_milling.sql`: เพิ่มคอลัมน์ `warehouses.warehouse_kind` (`mill`/`custody`) และ 7 ตารางระบบฝากสีข้าว (`custom_milling_customers`, `custom_milling_orders`, `custom_milling_bags`, `custom_milling_runs`, `custom_milling_run_orders`, `custom_milling_byproducts`, `custom_milling_pickups`) พร้อม Indexes
+- `0004_unified_milling_run_link.sql`: เพิ่มคอลัมน์ `milling_batches.run_id` อ้างอิง `custom_milling_runs(id)` พร้อม Index เพื่อให้รอบสีข้าวหน้าเครื่องรองรับทั้งสต๊อกโรงสีและถุงฝากสีลูกค้าในรอบเดียวกันได้
 - ทดสอบ Migration และ API Integration บน PostgreSQL ได้ด้วย `pnpm test:server` (หรือ `cargo test -p the-rice-server -- --include-ignored`)
+
+---
+
+## 7. ตารางระบบฝากสีข้าว (Custom Rice Milling)
+
+เพิ่มใน PostgreSQL migration `crates/the-rice-server/migrations/0003_custom_milling.sql` และ SQLite additive migration `src-tauri/src/db/migrations.rs` โดยแยกสต๊อกของโรงสี (`warehouse_kind = 'mill'`) ออกจากคลังฝากสีของลูกค้า (`warehouse_kind = 'custody'`, auto-seed คลัง `CUSTODY`):
+
+| ตาราง | หน้าที่หลัก |
+| :--- | :--- |
+| `warehouses.warehouse_kind` | คอลัมน์จำแนกประเภทคลัง (`'mill'` = สต๊อกโรงสี, `'custody'` = สต๊อกฝากสีของลูกค้า) |
+| `custom_milling_customers` | ทะเบียนลูกค้าฝากสีข้าว (ชื่อ, เบอร์โทร, ที่อยู่, หมายเหตุ) สำหรับค้นหา Auto-fill |
+| `custom_milling_orders` | ใบรับฝากสีข้าว (`order_no`, `queue_code`, `public_token`, พันธุ์ข้าว, จำนวนถุง, นน.ข้าวเปลือกไม่บังคับ, ข้าวสารที่ได้, ยอดรับคืน, ค่าบริการ, สถานะ) |
+| `custom_milling_bags` | Tag แยกรายถุง (`01/N..N/N`, `bag_tag_code`, `status`, `run_id`, `scanned_at`, `scanned_by`) ป้องกันการสแกนถุงซ้ำ |
+| `custom_milling_runs` | รอบการสีข้าวฝากสี (`run_no`, `status`, ยอดรวมใบฝาก/ถุง/ข้าวเปลือก/ข้าวสาร/ผลพลอยได้) |
+| `custom_milling_run_orders` | ความเชื่อมโยงระหว่างรอบสีกับใบฝากสีแต่ละใบ (`scanned_bags`, `milled_rice_kg`, `completed_at`) |
+| `custom_milling_byproducts` | บันทึกผลผลิตเพิ่มเติมเมื่อปิดรอบ (`fine_bran`, `coarse_bran`, `broken_rice`, `husk`, `other`, `belongs_to_mill`, คลังโรงสีปลายทาง) |
+| `custom_milling_pickups` | ประวัติการส่งมอบข้าวสารคืนลูกค้า (รองรับรับบางส่วน/รับครบ, ผู้รับ, การชำระค่าบริการ) |

@@ -31,6 +31,8 @@ interface Props {
   warehouses: Warehouse[];
   products: Product[];
   stockRows: WarehouseStockRow[];
+  runId?: number | null;
+  runNo?: string | null;
   onSaved: (batch: MillingBatch) => void;
 }
 
@@ -51,6 +53,8 @@ export function MillingStartModal({
   warehouses,
   products,
   stockRows,
+  runId = null,
+  runNo = null,
   onSaved,
 }: Props) {
   const activeWarehouses = useMemo(() => warehouses.filter((w) => w.is_active), [warehouses]);
@@ -201,6 +205,7 @@ export function MillingStartModal({
     setSaving(true);
     try {
       const batch = await api.startMillingBatch({
+        run_id: runId ?? null,
         inputs: inputPayloads,
         outputs: outputPayloads,
         remarks,
@@ -231,7 +236,7 @@ export function MillingStartModal({
       onClose={onClose}
       onSubmit={() => void handleSubmit()}
       maxWidth="4xl"
-      title="เปิดรอบการสีข้าวใหม่"
+      title={runNo ? `เบิกสต๊อกโรงสีเข้าสี (ผูกกับรอบ ${runNo})` : "เปิดรอบการสีข้าวใหม่ (เบิกสต๊อกโรงสี)"}
       subtitle="เบิกข้าวเปลือกจากคลังเข้าสู่โรงสี (ระบบตรวจสต็อกคงเหลือจริงแบบ Strict Block)"
       footer={
         <>

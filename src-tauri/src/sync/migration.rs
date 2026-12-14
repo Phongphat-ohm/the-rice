@@ -694,7 +694,8 @@ mod tests {
 
         let report = run_preflight_check(&conn).unwrap();
         assert!(report.ready, "preflight errors: {:?}", report.errors);
-        assert_eq!(report.snapshot.counts.warehouses, 1);
+        // 2 warehouses: default auto-seeded CUSTODY warehouse + WH01 inserted above
+        assert_eq!(report.snapshot.counts.warehouses, 2);
         assert_eq!(report.snapshot.counts.weigh_tickets, 1);
         assert_eq!(report.snapshot.buy_count, 1);
         assert!((report.snapshot.buy_net_amount - 150000.0).abs() < 0.01);

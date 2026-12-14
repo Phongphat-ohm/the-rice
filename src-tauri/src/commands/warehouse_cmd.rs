@@ -59,8 +59,33 @@ fn get_warehouse_name(conn: &Connection, id: i64) -> AppResult<String> {
     .map_err(|_| AppError::NotFound(format!("ไม่พบโกดังรหัส {id}")))
 }
 
+fn normalize_warehouse_kind(raw: &str) -> AppResult<&'static str> {
+    match raw.trim() {
+        "" | "mill" => Ok("mill"),
+        "custody" => Ok("custody"),
+        other => Err(AppError::Validation(format!(
+            "ประเภทโกดังไม่ถูกต้อง: {other} (ต้องเป็น mill หรือ custody)"
+        ))),
+    }
+}
+
+fn normalize_warehouse_kind_filter(raw: Option<&str>) -> AppResult<Option<&'static str>> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("mill") => Ok(Some("mill")),
+        Some("custody") => Ok(Some("custody")),
+        Some(other) => Err(AppError::Validation(format!(
+            "ตัวกรองประเภทโกดังไม่ถูกต้อง: {other} (ต้องเป็น mill, custody หรือ all)"
+        ))),
+    }
+}
+
 #[tauri::command]
-pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<Vec<Warehouse>> {
+pub fn list_warehouses(
+    state: State<AppState>,
+    active_only: bool,
+    warehouse_kind: Option<String>,
+) -> AppResult<Vec<Warehouse>> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
@@ -79,29 +104,38 @@ pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<V
                 "milling.view",
                 "milling.create",
                 "milling.edit",
+                "custom_milling.view",
+                "custom_milling.intake",
+                "custom_milling.mill",
                 "products.view",
                 "products.manage",
             ],
         )?;
     }
+    let kind_filter = normalize_warehouse_kind_filter(warehouse_kind.as_deref())?;
     let sql = if active_only {
-        "SELECT id, code, name, location, capacity_tons, is_active, created_at
-         FROM warehouses WHERE is_active = 1 ORDER BY code ASC"
+        "SELECT id, code, name, location, capacity_tons, COALESCE(warehouse_kind, 'mill'), is_active, created_at
+         FROM warehouses
+         WHERE is_active = 1 AND (?1 IS NULL OR COALESCE(warehouse_kind, 'mill') = ?1)
+         ORDER BY code ASC"
     } else {
-        "SELECT id, code, name, location, capacity_tons, is_active, created_at
-         FROM warehouses ORDER BY is_active DESC, code ASC"
+        "SELECT id, code, name, location, capacity_tons, COALESCE(warehouse_kind, 'mill'), is_active, created_at
+         FROM warehouses
+         WHERE (?1 IS NULL OR COALESCE(warehouse_kind, 'mill') = ?1)
+         ORDER BY is_active DESC, code ASC"
     };
     let mut stmt = conn.prepare(sql)?;
     let list = stmt
-        .query_map([], |r| {
+        .query_map(params![kind_filter], |r| {
             Ok(Warehouse {
                 id: r.get(0)?,
                 code: r.get(1)?,
                 name: r.get(2)?,
                 location: r.get(3)?,
                 capacity_tons: r.get(4)?,
-                is_active: r.get::<_, i64>(5)? != 0,
-                created_at: r.get(6)?,
+                warehouse_kind: r.get(5)?,
+                is_active: r.get::<_, i64>(6)? != 0,
+                created_at: r.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -121,18 +155,20 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
     if code.is_empty() || name.is_empty() {
         return Err(AppError::Validation("กรุณากรอกรหัสและชื่อโกดัง".into()));
     }
+    let warehouse_kind = normalize_warehouse_kind(&req.warehouse_kind)?;
 
     let now = Local::now().to_rfc3339();
 
     let wh = with_transaction(&mut conn, &state.paths.logs_dir, "UPSERT_WAREHOUSE", &user.username, |tx| {
         let id = if let Some(existing_id) = req.id {
             tx.execute(
-                "UPDATE warehouses SET code = ?1, name = ?2, location = ?3, capacity_tons = ?4, is_active = ?5 WHERE id = ?6",
+                "UPDATE warehouses SET code = ?1, name = ?2, location = ?3, capacity_tons = ?4, warehouse_kind = ?5, is_active = ?6 WHERE id = ?7",
                 params![
                     code,
                     name,
                     req.location.trim(),
                     req.capacity_tons.max(0.0),
+                    warehouse_kind,
                     if req.is_active { 1 } else { 0 },
                     existing_id
                 ],
@@ -141,13 +177,14 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
             existing_id
         } else {
             tx.execute(
-                "INSERT INTO warehouses (code, name, location, capacity_tons, is_active, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO warehouses (code, name, location, capacity_tons, warehouse_kind, is_active, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     code,
                     name,
                     req.location.trim(),
                     req.capacity_tons.max(0.0),
+                    warehouse_kind,
                     if req.is_active { 1 } else { 0 },
                     now
                 ],
@@ -168,7 +205,7 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
         outbox::enqueue_warehouse(tx, id, op)?;
 
         let wh = tx.query_row(
-            "SELECT id, code, name, location, capacity_tons, is_active, created_at FROM warehouses WHERE id = ?1",
+            "SELECT id, code, name, location, capacity_tons, COALESCE(warehouse_kind, 'mill'), is_active, created_at FROM warehouses WHERE id = ?1",
             params![id],
             |r| {
                 Ok(Warehouse {
@@ -177,8 +214,9 @@ pub fn upsert_warehouse(state: State<AppState>, req: UpsertWarehouseRequest) -> 
                     name: r.get(2)?,
                     location: r.get(3)?,
                     capacity_tons: r.get(4)?,
-                    is_active: r.get::<_, i64>(5)? != 0,
-                    created_at: r.get(6)?,
+                    warehouse_kind: r.get(5)?,
+                    is_active: r.get::<_, i64>(6)? != 0,
+                    created_at: r.get(7)?,
                 })
             },
         )?;
@@ -219,57 +257,41 @@ fn resolve_product_for_movement(
 pub(crate) fn query_warehouse_stock_summary(
     conn: &Connection,
     warehouse_id: Option<i64>,
+    warehouse_kind: Option<&str>,
 ) -> AppResult<Vec<WarehouseStockRow>> {
-    let sql = if warehouse_id.is_some() {
-        "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                COALESCE(m.product_id, p_name.id) AS eff_product_id,
-                COALESCE(p.name, p_name.name, MAX(m.product_name_snapshot)),
-                COALESCE(p.category, p_name.category, MAX(m.product_category_snapshot)),
-                ROUND(SUM(m.quantity_kg), 2) AS total_kg
-         FROM stock_movements m
-         LEFT JOIN warehouses w ON w.id = m.warehouse_id
-         LEFT JOIN products p ON p.id = m.product_id
-         LEFT JOIN products p_name ON m.product_id IS NULL AND p_name.name = m.product_name_snapshot
-         WHERE m.warehouse_id = ?1
-         GROUP BY m.warehouse_id, COALESCE(CAST(COALESCE(m.product_id, p_name.id) AS TEXT), 'name:' || m.product_name_snapshot)
-         HAVING ABS(SUM(m.quantity_kg)) > 0.001
-         ORDER BY m.warehouse_id ASC, total_kg DESC"
-    } else {
-        "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
-                COALESCE(m.product_id, p_name.id) AS eff_product_id,
-                COALESCE(p.name, p_name.name, MAX(m.product_name_snapshot)),
-                COALESCE(p.category, p_name.category, MAX(m.product_category_snapshot)),
-                ROUND(SUM(m.quantity_kg), 2) AS total_kg
-         FROM stock_movements m
-         LEFT JOIN warehouses w ON w.id = m.warehouse_id
-         LEFT JOIN products p ON p.id = m.product_id
-         LEFT JOIN products p_name ON m.product_id IS NULL AND p_name.name = m.product_name_snapshot
-         GROUP BY m.warehouse_id, COALESCE(CAST(COALESCE(m.product_id, p_name.id) AS TEXT), 'name:' || m.product_name_snapshot)
-         HAVING ABS(SUM(m.quantity_kg)) > 0.001
-         ORDER BY m.warehouse_id ASC, total_kg DESC"
-    };
+    let kind_filter = normalize_warehouse_kind_filter(warehouse_kind)?;
+    let sql = "SELECT m.warehouse_id, COALESCE(w.name, m.warehouse_name_snapshot),
+                      COALESCE(w.warehouse_kind, 'mill') AS warehouse_kind,
+                      COALESCE(m.product_id, p_name.id) AS eff_product_id,
+                      COALESCE(p.name, p_name.name, MAX(m.product_name_snapshot)),
+                      COALESCE(p.category, p_name.category, MAX(m.product_category_snapshot)),
+                      ROUND(SUM(m.quantity_kg), 2) AS total_kg
+               FROM stock_movements m
+               LEFT JOIN warehouses w ON w.id = m.warehouse_id
+               LEFT JOIN products p ON p.id = m.product_id
+               LEFT JOIN products p_name ON m.product_id IS NULL AND p_name.name = m.product_name_snapshot
+               WHERE (?1 IS NULL OR m.warehouse_id = ?1)
+                 AND (?2 IS NULL OR COALESCE(w.warehouse_kind, 'mill') = ?2)
+               GROUP BY m.warehouse_id, COALESCE(CAST(COALESCE(m.product_id, p_name.id) AS TEXT), 'name:' || m.product_name_snapshot)
+               HAVING ABS(SUM(m.quantity_kg)) > 0.001
+               ORDER BY m.warehouse_id ASC, total_kg DESC";
 
     let mut stmt = conn.prepare(sql)?;
-    let map_row = |r: &rusqlite::Row| -> rusqlite::Result<WarehouseStockRow> {
-        let total_kg: f64 = r.get(5)?;
-        Ok(WarehouseStockRow {
-            warehouse_id: r.get(0)?,
-            warehouse_name: r.get(1)?,
-            product_id: r.get(2)?,
-            product_name: r.get(3)?,
-            product_category: r.get(4)?,
-            total_kg,
-            total_tons: (total_kg / 1000.0 * 1000.0).round() / 1000.0,
-        })
-    };
-
-    let rows = if let Some(wh_id) = warehouse_id {
-        stmt.query_map(params![wh_id], map_row)?
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        stmt.query_map([], map_row)?
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let rows = stmt
+        .query_map(params![warehouse_id, kind_filter], |r| {
+            let total_kg: f64 = r.get(6)?;
+            Ok(WarehouseStockRow {
+                warehouse_id: r.get(0)?,
+                warehouse_name: r.get(1)?,
+                warehouse_kind: r.get(2)?,
+                product_id: r.get(3)?,
+                product_name: r.get(4)?,
+                product_category: r.get(5)?,
+                total_kg,
+                total_tons: (total_kg / 1000.0 * 1000.0).round() / 1000.0,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
 
     Ok(rows)
 }
@@ -278,6 +300,7 @@ pub(crate) fn query_warehouse_stock_summary(
 pub fn get_warehouse_stock_summary(
     state: State<AppState>,
     warehouse_id: Option<i64>,
+    warehouse_kind: Option<String>,
 ) -> AppResult<Vec<WarehouseStockRow>> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     {
@@ -292,10 +315,12 @@ pub fn get_warehouse_stock_summary(
                 "milling.view",
                 "milling.create",
                 "milling.edit",
+                "custom_milling.view",
+                "custom_milling.report",
             ],
         )?;
     }
-    query_warehouse_stock_summary(&conn, warehouse_id)
+    query_warehouse_stock_summary(&conn, warehouse_id, warehouse_kind.as_deref())
 }
 
 #[tauri::command]
@@ -576,7 +601,7 @@ mod tests {
         )
         .unwrap();
 
-        let rows = query_warehouse_stock_summary(&conn, Some(wh_id)).unwrap();
+        let rows = query_warehouse_stock_summary(&conn, Some(wh_id), None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].product_id, Some(prod_id));
         assert_eq!(rows[0].product_name, "ข้าวเปลือกหอมมะลิ 105 (คัดพิเศษ)");
@@ -652,11 +677,84 @@ mod tests {
         )
         .unwrap();
 
-        let rows = query_warehouse_stock_summary(&conn, Some(wh_id)).unwrap();
+        let rows = query_warehouse_stock_summary(&conn, Some(wh_id), None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].product_id, Some(prod_id));
         assert_eq!(rows[0].product_name, "ข้าวเปลือก กข6 (ใหม่)");
         assert_eq!(rows[0].total_kg, 6500.0);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_stock_summary_separates_mill_and_custody_warehouses() {
+        let tmp = env::temp_dir().join(format!(
+            "therice_wh_custody_sep_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let conn = open_connection(&paths.db_path).unwrap();
+
+        conn.execute(
+            "INSERT INTO warehouses (code, name, location, capacity_tons, warehouse_kind, is_active, created_at)
+             VALUES ('WH-MILL', 'โกดังโรงสี', '', 500, 'mill', 1, '2026-01-01')",
+            [],
+        )
+        .unwrap();
+        let mill_wh_id = conn.last_insert_rowid();
+
+        let custody_wh_id: i64 = conn
+            .query_row(
+                "SELECT id FROM warehouses WHERE warehouse_kind = 'custody' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        record_stock_movement(
+            &conn,
+            mill_wh_id,
+            "โกดังโรงสี",
+            None,
+            "ข้าวเปลือกหอมมะลิ",
+            "paddy",
+            "in",
+            5000.0,
+            "BUY-1",
+            "",
+            "admin",
+        )
+        .unwrap();
+        record_stock_movement(
+            &conn,
+            custody_wh_id,
+            "คลังรับฝากสีข้าว",
+            None,
+            "ข้าวเปลือกหอมมะลิ",
+            "paddy",
+            "in",
+            250.0,
+            "CM-256912-0001",
+            "รับฝากสี",
+            "admin",
+        )
+        .unwrap();
+
+        let all_rows = query_warehouse_stock_summary(&conn, None, Some("all")).unwrap();
+        assert_eq!(all_rows.len(), 2);
+
+        let mill_rows = query_warehouse_stock_summary(&conn, None, Some("mill")).unwrap();
+        assert_eq!(mill_rows.len(), 1);
+        assert_eq!(mill_rows[0].warehouse_kind, "mill");
+        assert_eq!(mill_rows[0].total_kg, 5000.0);
+
+        let custody_rows = query_warehouse_stock_summary(&conn, None, Some("custody")).unwrap();
+        assert_eq!(custody_rows.len(), 1);
+        assert_eq!(custody_rows[0].warehouse_kind, "custody");
+        assert_eq!(custody_rows[0].total_kg, 250.0);
+
+        assert!(query_warehouse_stock_summary(&conn, None, Some("invalid")).is_err());
 
         drop(conn);
         let _ = fs::remove_dir_all(tmp);

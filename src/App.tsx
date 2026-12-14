@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   Package,
+  QrCode,
   Scale,
   Settings,
   Shield,
@@ -60,11 +61,39 @@ const WarehousePage = lazy(() =>
 const MillingPage = lazy(() =>
   import("./pages/MillingPage").then((m) => ({ default: m.MillingPage }))
 );
+const CustomMillingIntakePage = lazy(() =>
+  import("./pages/CustomMillingIntakePage").then((m) => ({
+    default: m.CustomMillingIntakePage,
+  }))
+);
+const PublicStatusPage = lazy(() =>
+  import("./pages/PublicStatusPage").then((m) => ({
+    default: m.PublicStatusPage,
+  }))
+);
 const ReportsPage = lazy(() =>
   import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
 );
 
+function extractPublicStatusToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(/^\/(?:q|status)\/([^/?#]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export function App() {
+  const publicToken = extractPublicStatusToken();
+  if (publicToken) {
+    return (
+      <Suspense fallback={<PageLoader label="กำลังโหลดสถานะการฝากสีข้าว..." />}>
+        <PublicStatusPage token={publicToken} />
+      </Suspense>
+    );
+  }
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const caps = useCapabilities();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -207,6 +236,36 @@ export function App() {
       // Ignore transient network errors during background refresh
     }
   };
+
+  // On Desktop (Tauri), load minimal public connection status & subscribe to sync:status
+  // even before login so LoginPage can display the exact same SyncStatusBar.
+  useEffect(() => {
+    if (!isTauriRuntime() || !isInitialized || user) return;
+    let active = true;
+    void api
+      .getPublicSyncStatus()
+      .then((st) => {
+        if (active) setSyncStatus(st);
+      })
+      .catch(() => {});
+
+    let unlisten: (() => void) | null = null;
+    void import("@tauri-apps/api/event").then(({ listen }) => {
+      if (!active) return;
+      void listen<SyncStatus>("sync:status", (ev) => {
+        if (active) setSyncStatus(ev.payload);
+      })
+        .then((u) => {
+          unlisten = u;
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [isInitialized, user]);
 
   useEffect(() => {
     if (!user || !isInitialized) return;
@@ -398,7 +457,12 @@ export function App() {
   }
 
   if (!user) {
-    return <LoginPage onLoginSuccess={(u) => void handleLogin(u)} />;
+    return (
+      <LoginPage
+        syncStatus={caps.isDesktop ? syncStatus : undefined}
+        onLoginSuccess={(u) => void handleLogin(u)}
+      />
+    );
   }
 
   if (user.must_change_password) {
@@ -500,7 +564,12 @@ export function App() {
   }
 
   if (!settings) {
-    return <LoginPage onLoginSuccess={(u) => void handleLogin(u)} />;
+    return (
+      <LoginPage
+        syncStatus={caps.isDesktop ? syncStatus : undefined}
+        onLoginSuccess={(u) => void handleLogin(u)}
+      />
+    );
   }
 
   const navGroups = [
@@ -520,6 +589,7 @@ export function App() {
       icon: Layers,
       items: [
         { id: "milling", label: "สีข้าว / โรงสี", icon: Factory },
+        { id: "custom_milling", label: "รับฝากสีข้าว (คิว/QR)", icon: QrCode },
         { id: "warehouse", label: "คลังสินค้า / โกดัง", icon: Warehouse },
       ],
     },
@@ -839,7 +909,16 @@ export function App() {
           )}
           {activeTab === "milling" && canAccessTab(user, "milling", caps) && (
             <Suspense fallback={<PageLoader label="กำลังโหลดระบบโรงสี..." />}>
-              <MillingPage user={user} settings={settings} />
+              <MillingPage user={user} settings={settings} syncRefreshTick={syncRefreshTick} />
+            </Suspense>
+          )}
+          {activeTab === "custom_milling" && canAccessTab(user, "custom_milling", caps) && (
+            <Suspense fallback={<PageLoader label="กำลังโหลดระบบรับฝากสีข้าว..." />}>
+              <CustomMillingIntakePage
+                user={user}
+                settings={settings}
+                syncRefreshTick={syncRefreshTick}
+              />
             </Suspense>
           )}
           {activeTab === "warehouse" && canAccessTab(user, "warehouse", caps) && (
@@ -849,7 +928,7 @@ export function App() {
           )}
           {activeTab === "reports" && canAccessTab(user, "reports", caps) && (
             <Suspense fallback={<PageLoader label="กำลังโหลดรายงานและกราฟ..." />}>
-              <ReportsPage user={user} />
+              <ReportsPage user={user} settings={settings} />
             </Suspense>
           )}
           {activeTab === "products" && canAccessTab(user, "products", caps) && <ProductsPage user={user} />}

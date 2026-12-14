@@ -1,4 +1,4 @@
-# คู่มือติดตั้งและดูแลระบบ (Operations Guide — v2.0.0)
+# คู่มือติดตั้งและดูแลระบบ (Operations Guide — v1.0)
 
 เอกสารนี้ครอบคลุมการเตรียมเครื่อง การ Build ตัวติดตั้ง โครงสร้างไฟล์ข้อมูลบน Windows การสำรองและกู้คืนฐานข้อมูล การตรวจสอบ Log และการรีเซ็ตระบบ
 
@@ -26,8 +26,9 @@ pnpm install
 # 2. รันโหมดพัฒนา (เปิด Vite พอร์ต 1420 + หน้าต่าง Tauri)
 pnpm tauri dev
 
-# 3. ตรวจสอบ TypeScript และ Build เฉพาะ Frontend (dist/)
+# 3. ตรวจสอบ TypeScript และ Build Frontend (Desktop dist/ และ Web dist-web/)
 pnpm build
+pnpm build:web
 
 # 4. รันชุดทดสอบฝั่ง Rust (Unit Tests ทั้ง Workspace)
 pnpm test
@@ -49,7 +50,7 @@ pnpm tauri build
 ```
 *(ดูขั้นตอนการ Host บน Docker และ PaaS แบบละเอียดได้ที่ [คู่มือการ Host Server & Web](./hosting-guide.md))*
 
-ผลลัพธ์จากการ `pnpm build:installer` จะถูกสร้างใน `target/release/bundle/nsis/The Rice_2.0.0_x64-setup.exe` โดยมีคุณสมบัติ:
+ผลลัพธ์จากการ `pnpm build:installer` จะถูกสร้างใน `target/release/bundle/nsis/The Rice_1.0.0_x64-setup.exe` โดยมีคุณสมบัติ:
 - **ติดตั้งครั้งแรก**: ติดตั้งแบบ Per-User (`%LOCALAPPDATA%\Programs\The Rice`, ไม่ต้องขอสิทธิ์ Admin), ตรวจสอบ WebView2 Runtime (`downloadBootstrapper`), สร้างทางลัด Desktop/Start Menu และเปิดโปรแกรมทันทีหลังติดตั้งเสร็จ
 - **ติดตั้งซ้ำบนเครื่องที่มีโปรแกรมอยู่แล้ว (Maintenance Mode)**:
   - **ป้องกันการ Downgrade**: บล็อกทันทีหากตัวติดตั้งเก่ากว่าเวอร์ชันปัจจุบันบนเครื่อง
@@ -155,7 +156,7 @@ pnpm api:dev
 ```
 *(หมายเหตุ: ใช้ `pnpm api` แทน `pnpm server` เพราะ `server` เป็นคำสั่ง built-in ของตัว pnpm)*
 
-ตรวจสอบว่าเซิร์ฟเวอร์ทำงานปกติได้ที่ `GET http://127.0.0.1:8080/health` (ต้องตอบกลับ `{"status":"ok","version":"2.0.0","db":"ok"}`) และกด `Ctrl+C` เพื่อปิดเซิร์ฟเวอร์แบบ Graceful Shutdown
+ตรวจสอบว่าเซิร์ฟเวอร์ทำงานปกติได้ที่ `GET http://127.0.0.1:8080/health` (ต้องตอบกลับ `{"status":"ok","version":"1.0.0","db":"ok"}`) และกด `Ctrl+C` เพื่อปิดเซิร์ฟเวอร์แบบ Graceful Shutdown
 
 ---
 
@@ -175,7 +176,7 @@ pnpm api:dev
    - `LOG_FORMAT=json` (สำหรับ Log Aggregator ของ PaaS)
    - `WEB_WRITE_ENABLED=false` (เปิด Read-Only Web View เป็นค่าเริ่มต้น; เปลี่ยนเป็น `true` เมื่อต้องการเปิดการจัดการข้อมูลบนเว็บ)
    - *หมายเหตุ*: ไม่ต้องตั้ง `BIND_ADDR` เพราะเซิร์ฟเวอร์จะอ่าน `PORT` ที่ PaaS ส่งเข้ามาและ bind `0.0.0.0:$PORT` อัตโนมัติ
-4. ตรวจสอบหลัง Deploy: เรียก `GET https://<api-domain>/health` ต้องได้ HTTP 200 พร้อม `{"status":"ok","version":"2.0.0","db":"ok"}`
+4. ตรวจสอบหลัง Deploy: เรียก `GET https://<api-domain>/health` ต้องได้ HTTP 200 พร้อม `{"status":"ok","version":"1.0.0","db":"ok"}`
 
 ---
 

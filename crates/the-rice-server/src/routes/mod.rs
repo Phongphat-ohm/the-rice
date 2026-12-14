@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod conflicts;
+pub mod custom_milling;
 pub mod health;
 pub mod master;
 pub mod migration;

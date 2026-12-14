@@ -623,6 +623,199 @@ async fn phase7_multi_device_offline_sync_conflict_and_parity_simulation() {
     assert_eq!(wh_stock.len(), 1);
     assert!((wh_stock[0]["total_kg"].as_f64().unwrap() - 12000.0).abs() < 0.01);
 
+    // -----------------------------------------------------------------------
+    // 7. Phase 7.2 — Multi-Device Custom Milling Sync (All 7 Entity Tables)
+    // -----------------------------------------------------------------------
+    let cm_cust_id = Uuid::now_v7();
+    let cm_ord_id = Uuid::now_v7();
+    let cm_bag_id = Uuid::now_v7();
+    let cm_run_id = Uuid::now_v7();
+    let cm_ro_id = Uuid::now_v7();
+    let cm_bp_id = Uuid::now_v7();
+    let cm_pk_id = Uuid::now_v7();
+    let cm_now = Utc::now().to_rfc3339();
+
+    let (status, cm_push) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(&token),
+        Some(json!({
+            "device_id": "station-s1",
+            "events": [
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_customers",
+                    "entity_uuid": cm_cust_id,
+                    "operation": "insert",
+                    "payload": {
+                        "full_name": "นายซิงค์ ทดสอบ",
+                        "phone": "081-555-9999",
+                        "address": "",
+                        "note": "",
+                        "is_active": true,
+                        "created_at": cm_now,
+                        "updated_at": cm_now
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_orders",
+                    "entity_uuid": cm_ord_id,
+                    "operation": "insert",
+                    "payload": {
+                        "order_no": "CM-S1-256912-0001",
+                        "queue_code": "S1-Q01",
+                        "public_token": "tok_sync_test_0001",
+                        "customer_id": cm_cust_id,
+                        "customer_name_snapshot": "นายซิงค์ ทดสอบ",
+                        "customer_phone_snapshot": "081-555-9999",
+                        "rice_variety": "หอมมะลิ 105",
+                        "paddy_bags": 1,
+                        "paddy_weight_kg": 40.0,
+                        "milled_rice_kg": 26.0,
+                        "milled_rice_bags": 1,
+                        "picked_up_kg": 26.0,
+                        "picked_up_bags": 1,
+                        "fee_mode": "paid",
+                        "fee_unit": "per_bag",
+                        "fee_rate": 40.0,
+                        "service_fee": 40.0,
+                        "payment_status": "paid",
+                        "status": "picked_up",
+                        "remarks": "",
+                        "created_by": "admin",
+                        "created_at": cm_now,
+                        "updated_at": cm_now
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_runs",
+                    "entity_uuid": cm_run_id,
+                    "operation": "insert",
+                    "payload": {
+                        "run_no": "CMR-S1-256912-0001",
+                        "status": "completed",
+                        "started_at": cm_now,
+                        "completed_at": cm_now,
+                        "total_orders": 1,
+                        "total_paddy_bags": 1,
+                        "weighed_paddy_kg": 40.0,
+                        "total_milled_rice_kg": 26.0,
+                        "total_milled_rice_bags": 1,
+                        "total_byproducts_kg": 8.0,
+                        "remarks": "",
+                        "created_by": "admin",
+                        "created_at": cm_now,
+                        "updated_at": cm_now
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_bags",
+                    "entity_uuid": cm_bag_id,
+                    "operation": "insert",
+                    "payload": {
+                        "order_id": cm_ord_id,
+                        "bag_index": 1,
+                        "bag_total": 1,
+                        "bag_tag_code": "CM-S1-256912-0001-01",
+                        "status": "milled",
+                        "run_id": cm_run_id,
+                        "scanned_at": cm_now,
+                        "scanned_by": "admin",
+                        "milled_at": cm_now
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_run_orders",
+                    "entity_uuid": cm_ro_id,
+                    "operation": "insert",
+                    "payload": {
+                        "run_id": cm_run_id,
+                        "order_id": cm_ord_id,
+                        "scanned_bags": 1,
+                        "milled_rice_kg": 26.0,
+                        "milled_rice_bags": 1,
+                        "completed_at": cm_now,
+                        "completed_by": "admin"
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_byproducts",
+                    "entity_uuid": cm_bp_id,
+                    "operation": "insert",
+                    "payload": {
+                        "run_id": cm_run_id,
+                        "kind": "fine_bran",
+                        "product_name_snapshot": "รำละเอียด",
+                        "warehouse_id": wh_id,
+                        "warehouse_name_snapshot": "โกดังข้าวเปลือก 1",
+                        "quantity_kg": 8.0,
+                        "belongs_to_mill": true,
+                        "note": "",
+                        "created_by": "admin",
+                        "created_at": cm_now
+                    }
+                },
+                {
+                    "event_id": Uuid::now_v7(),
+                    "entity_table": "custom_milling_pickups",
+                    "entity_uuid": cm_pk_id,
+                    "operation": "insert",
+                    "payload": {
+                        "order_id": cm_ord_id,
+                        "pickup_kg": 26.0,
+                        "pickup_bags": 1,
+                        "receiver_name": "นายซิงค์ ทดสอบ",
+                        "fee_paid": 40.0,
+                        "payment_method": "cash",
+                        "payment_reference": "",
+                        "note": "",
+                        "created_by": "admin",
+                        "created_at": cm_now
+                    }
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "cm sync push failed: {cm_push}");
+    assert_eq!(cm_push["applied_count"], 7);
+
+    let (status, cm_pull) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/sync/pull?since_seq=0&limit=500",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "cm sync pull failed: {cm_pull}");
+    let pulled_tables: std::collections::HashSet<&str> = cm_pull["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["entity_table"].as_str())
+        .collect();
+    for tbl in [
+        "custom_milling_customers",
+        "custom_milling_orders",
+        "custom_milling_bags",
+        "custom_milling_runs",
+        "custom_milling_run_orders",
+        "custom_milling_byproducts",
+        "custom_milling_pickups",
+    ] {
+        assert!(
+            pulled_tables.contains(tbl),
+            "Station S2 pull missing synced custom milling table: {tbl}"
+        );
+    }
+
     pool.close().await;
     if let Some(pg) = embedded {
         let _ = pg.stop().await;

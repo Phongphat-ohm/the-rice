@@ -1,4 +1,4 @@
-# คู่มือการ Host Server และ Web View (Hosting Guide — v2.0.0)
+# คู่มือการ Host Server และ Web View (Hosting Guide — v1.0)
 
 เอกสารนี้อธิบายวิธีการโฮสต์ **The Rice Cloud API Server (`the-rice-server`)** และ **Web View (`dist-web`)** ครบทุกแนวทาง ตั้งแต่การรันบนเครื่อง/VPS ด้วย Docker CLI (`pnpm host`) ไปจนถึง Managed PaaS (Railway + Cloudflare Pages) และการเชื่อมต่อแอป Desktop เข้ากับเซิร์ฟเวอร์
 
@@ -58,6 +58,10 @@
 - **สร้างข้อมูลโรงสีแรก (Bootstrap First Mill)**: เรียกซ้ำได้กรณีข้ามขั้นตอนในครั้งแรก
 - **อัปเดตและ Build Container ใหม่ (Update & Rebuild)**: ดึง Image ล่าสุดจาก GHCR (`pull && up -d --force-recreate`) หรือเลือก Build ใหม่แบบใช้ Cache (`up -d --build --force-recreate`) / Clean Build (`build --no-cache && up -d --force-recreate`) เพื่อบังคับอัปเดตทั้ง `api` และ `web` ทันที
 
+### ตัวแปรสภาพแวดล้อมสำหรับระบบฝากสีข้าว
+- `WEB_WRITE_ENABLED=true`: เปิดสิทธิ์ให้พนักงานใช้งานหน้าเว็บในการรับฝากสีข้าว, สแกน Tag หน้าเครื่องสี และส่งมอบข้าวคืน (หากเป็น `false` หน้าเว็บจะเป็น Read-Only)
+- `PUBLIC_QR_RATE_LIMIT_MAX` (ค่าเริ่มต้น `60`) และ `PUBLIC_QR_RATE_LIMIT_WINDOW_SECS` (ค่าเริ่มต้น `60`): จำกัดจำนวนครั้งต่อ IP สำหรับหน้าตรวจสอบสถานะสาธารณะ `/q/:token` และ `/status/:token` (มี `public/_redirects` รองรับ SPA fallback อัตโนมัติ)
+
 ### โครงสร้างไฟล์ Docker ที่เกี่ยวข้อง
 
 ```text
@@ -115,7 +119,7 @@ pnpm dev:web
 ## การเชื่อมต่อแอป Desktop เข้ากับ Server ที่ Host ไว้
 
 ### กรณีติดตั้งเครื่องใหม่ (Clean Install)
-1. ติดตั้งและเปิด **The Rice Desktop** (`The Rice_2.0.0_x64-setup.exe`)
+1. ติดตั้งและเปิด **The Rice Desktop** (`The Rice_1.0.0_x64-setup.exe`)
 2. หน้า **ตั้งค่าเริ่มต้นครั้งแรก** จะให้เลือกโหมดก่อน -> เลือก **"เชื่อมต่อแบบออนไลน์ (Online Sync)"**
 3. กรอก:
    - **Server URL**: URL จากขั้นตอน Host (เช่น `http://192.168.1.10:8080` หรือ `https://mill.example.com`)

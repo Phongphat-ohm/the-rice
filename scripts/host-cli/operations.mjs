@@ -349,6 +349,33 @@ export async function backupRestoreMenu() {
   }
 }
 
+const DEFAULT_GHCR_API_IMAGE = "ghcr.io/phongphat-ohm/the-rice-api:latest";
+const DEFAULT_GHCR_WEB_IMAGE = "ghcr.io/phongphat-ohm/the-rice-web:latest";
+const DEFAULT_LOCAL_API_IMAGE = "the-rice-api:local";
+const DEFAULT_LOCAL_WEB_IMAGE = "the-rice-web:local";
+
+export function resolveEnvForUpdateMode(env, mode) {
+  const next = { ...env };
+  if (mode === "github") {
+    next.IMAGE_SOURCE = "prebuilt";
+    if (!next.API_IMAGE || next.API_IMAGE.endsWith(":local") || !next.API_IMAGE.includes("/")) {
+      next.API_IMAGE = DEFAULT_GHCR_API_IMAGE;
+    }
+    if (!next.WEB_IMAGE || next.WEB_IMAGE.endsWith(":local") || !next.WEB_IMAGE.includes("/")) {
+      next.WEB_IMAGE = DEFAULT_GHCR_WEB_IMAGE;
+    }
+  } else {
+    next.IMAGE_SOURCE = "build";
+    if (!next.API_IMAGE || next.API_IMAGE.startsWith("ghcr.io/")) {
+      next.API_IMAGE = DEFAULT_LOCAL_API_IMAGE;
+    }
+    if (!next.WEB_IMAGE || next.WEB_IMAGE.startsWith("ghcr.io/")) {
+      next.WEB_IMAGE = DEFAULT_LOCAL_WEB_IMAGE;
+    }
+  }
+  return next;
+}
+
 export async function updateAndRebuild() {
   const env = loadDockerEnv();
   if (!env) {
@@ -356,69 +383,75 @@ export async function updateAndRebuild() {
     return;
   }
 
-  const isPrebuilt = env.IMAGE_SOURCE === "prebuilt";
-  let buildMode = "normal";
-  if (isPrebuilt) {
-    const ok = await p.confirm({
-      message: "ต้องการดึง Image เวอร์ชันล่าสุดจาก GHCR และรีสตาร์ทบริการตอนนี้หรือไม่?",
-      initialValue: true,
-    });
-    if (abortIfCancelled(ok) || !ok) return;
-  } else {
-    const mode = await p.select({
-      message: "เลือกรูปแบบการ Build Docker Image ใหม่ (API + Web UI)",
-      options: [
-        {
-          value: "normal",
-          label: "Build ใหม่และสร้าง Container ใหม่ (เร็ว, ใช้ Docker Cache)",
-        },
-        {
-          value: "nocache",
-          label: "Clean Build ใหม่ทั้งหมดแบบไม่ใช้ Cache (--no-cache)",
-          hint: "ใช้เมื่อต้องการบังคับ Build ใหม่ทุกชั้น",
-        },
-        {
-          value: "cancel",
-          label: "ยกเลิก",
-        },
-      ],
-    });
-    if (abortIfCancelled(mode) || mode === "cancel") return;
-    buildMode = mode;
+  const mode = await p.select({
+    message: "เลือกรูปแบบการอัปเดต Docker Container (API + Web UI)",
+    options: [
+      {
+        value: "github",
+        label: "ดึง Image เวอร์ชันล่าสุดที่ Build พร้อมแล้วจาก GitHub (GHCR)",
+        hint: "เร็ว (~30 วินาที) ไม่ต้อง Build เองบนเครื่อง",
+      },
+      {
+        value: "normal",
+        label: "Build ใหม่และสร้าง Container ใหม่ (เร็ว, ใช้ Docker Cache)",
+      },
+      {
+        value: "nocache",
+        label: "Clean Build ใหม่ทั้งหมดแบบไม่ใช้ Cache (--no-cache)",
+        hint: "ใช้เมื่อต้องการบังคับ Build ใหม่ทุกชั้น",
+      },
+      {
+        value: "cancel",
+        label: "ยกเลิก",
+      },
+    ],
+    initialValue: env.IMAGE_SOURCE === "prebuilt" ? "github" : "normal",
+  });
+  if (abortIfCancelled(mode) || mode === "cancel") return;
+
+  const targetEnv = resolveEnvForUpdateMode(env, mode);
+  if (
+    targetEnv.IMAGE_SOURCE !== env.IMAGE_SOURCE ||
+    targetEnv.API_IMAGE !== env.API_IMAGE ||
+    targetEnv.WEB_IMAGE !== env.WEB_IMAGE
+  ) {
+    saveDockerEnv(targetEnv);
+    p.log.info(
+      `อัปเดต .env.docker -> IMAGE_SOURCE=${targetEnv.IMAGE_SOURCE} (${targetEnv.API_IMAGE}, ${targetEnv.WEB_IMAGE})`
+    );
   }
 
   let res;
-  if (isPrebuilt) {
-    p.log.step("กำลังดึง Image ล่าสุดจาก GHCR...");
-    const pullRes = await runCompose(env, ["pull"], { inheritStdio: true });
+  if (mode === "github") {
+    p.log.step("กำลังดึง Image ล่าสุดจาก GitHub Container Registry (GHCR)...");
+    const pullRes = await runCompose(targetEnv, ["pull"], { inheritStdio: true });
     if (!pullRes.ok) {
       p.log.error(`ดึง Image ไม่สำเร็จ (exit code ${pullRes.code})`);
       return;
     }
-    res = await runCompose(env, ["up", "-d", "--force-recreate"], { inheritStdio: true });
-  } else {
-    if (buildMode === "nocache") {
-      p.log.step("กำลัง Clean Build Image ใหม่ทั้งหมด (--no-cache)...");
-      const buildRes = await runCompose(env, ["build", "--no-cache"], { inheritStdio: true });
-      if (!buildRes.ok) {
-        p.log.error(`Build Image ไม่สำเร็จ (exit code ${buildRes.code})`);
-        return;
-      }
-      p.log.step("กำลังสร้างและเปิด Container ใหม่ (--force-recreate)...");
-      res = await runCompose(env, ["up", "-d", "--force-recreate"], { inheritStdio: true });
-    } else {
-      p.log.step("กำลัง Build และสร้าง Container ใหม่ (--build --force-recreate)...");
-      res = await runCompose(env, ["up", "-d", "--build", "--force-recreate"], {
-        inheritStdio: true,
-      });
+    p.log.step("กำลังสร้างและเปิด Container ใหม่ (--force-recreate)...");
+    res = await runCompose(targetEnv, ["up", "-d", "--force-recreate"], { inheritStdio: true });
+  } else if (mode === "nocache") {
+    p.log.step("กำลัง Clean Build Image ใหม่ทั้งหมด (--no-cache)...");
+    const buildRes = await runCompose(targetEnv, ["build", "--no-cache"], { inheritStdio: true });
+    if (!buildRes.ok) {
+      p.log.error(`Build Image ไม่สำเร็จ (exit code ${buildRes.code})`);
+      return;
     }
+    p.log.step("กำลังสร้างและเปิด Container ใหม่ (--force-recreate)...");
+    res = await runCompose(targetEnv, ["up", "-d", "--force-recreate"], { inheritStdio: true });
+  } else {
+    p.log.step("กำลัง Build และสร้าง Container ใหม่ (--build --force-recreate)...");
+    res = await runCompose(targetEnv, ["up", "-d", "--build", "--force-recreate"], {
+      inheritStdio: true,
+    });
   }
   if (!res.ok) {
     p.log.error(`Update/Deploy ไม่สำเร็จ (exit code ${res.code})`);
     return;
   }
 
-  const healthUrl = getLocalHealthUrl(env);
+  const healthUrl = getLocalHealthUrl(targetEnv);
   const spin = p.spinner();
   spin.start(`รอตรวจสอบสุขภาพเซิร์ฟเวอร์ (${healthUrl})...`);
   const health = await waitForHealth(healthUrl, 60000, 2000);

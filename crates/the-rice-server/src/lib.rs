@@ -101,7 +101,64 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Legacy Offline-to-Online Migration (Phase 5)
         .route("/migration/import", post(routes::migration::import_chunk))
-        .route("/migration/parity", get(routes::migration::get_parity));
+        .route("/migration/parity", get(routes::migration::get_parity))
+        // Custom Rice Milling (v2.1 Phase 2)
+        .route(
+            "/public/custom-milling/status/{public_token}",
+            get(routes::custom_milling::public_order_status),
+        )
+        .route(
+            "/custom-milling/customers",
+            get(routes::custom_milling::search_customers),
+        )
+        .route(
+            "/custom-milling/orders",
+            get(routes::custom_milling::list_orders).post(routes::custom_milling::create_order),
+        )
+        .route(
+            "/custom-milling/orders/by-qr/{code}",
+            get(routes::custom_milling::get_order_by_qr),
+        )
+        .route(
+            "/custom-milling/orders/{id}",
+            get(routes::custom_milling::get_order),
+        )
+        .route(
+            "/custom-milling/orders/{id}/pickup",
+            post(routes::custom_milling::record_pickup),
+        )
+        .route(
+            "/custom-milling/orders/{id}/void",
+            post(routes::custom_milling::void_order),
+        )
+        .route(
+            "/custom-milling/runs",
+            get(routes::custom_milling::list_runs).post(routes::custom_milling::create_run),
+        )
+        .route(
+            "/custom-milling/runs/{id}",
+            get(routes::custom_milling::get_run),
+        )
+        .route(
+            "/custom-milling/runs/{id}/scan-bag",
+            post(routes::custom_milling::scan_bag),
+        )
+        .route(
+            "/custom-milling/runs/{id}/orders/{order_id}/complete",
+            post(routes::custom_milling::complete_run_order),
+        )
+        .route(
+            "/custom-milling/runs/{id}/close",
+            post(routes::custom_milling::close_run),
+        )
+        .route(
+            "/custom-milling/runs/{id}/void",
+            post(routes::custom_milling::void_run),
+        )
+        .route(
+            "/custom-milling/reports",
+            get(routes::custom_milling::get_reports),
+        );
 
     Router::new()
         .route("/health", get(routes::health::health))

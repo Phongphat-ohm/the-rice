@@ -21,6 +21,13 @@ use crate::state::AppState;
 pub struct ActiveOnlyQuery {
     #[serde(default)]
     pub active_only: bool,
+    pub warehouse_kind: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StockSummaryQuery {
+    pub warehouse_id: Option<Uuid>,
+    pub warehouse_kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +75,8 @@ pub struct CloudWarehouse {
     pub name: String,
     pub location: String,
     pub capacity_tons: f64,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     pub is_active: bool,
     pub version: i32,
     pub created_at: DateTime<Utc>,
@@ -82,6 +91,8 @@ pub struct UpsertCloudWarehouseRequest {
     pub location: String,
     #[serde(default)]
     pub capacity_tons: f64,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     #[serde(default = "default_true")]
     pub is_active: bool,
 }
@@ -120,6 +131,8 @@ pub struct UpsertCloudProductRequest {
 pub struct CloudWarehouseStockRow {
     pub warehouse_id: Option<Uuid>,
     pub warehouse_name: String,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     pub product_id: Option<Uuid>,
     pub product_name: String,
     pub product_category: String,
@@ -220,6 +233,30 @@ fn default_paper_size() -> String {
 fn default_queue_width() -> String {
     "80mm".into()
 }
+fn default_warehouse_kind() -> String {
+    "mill".into()
+}
+
+fn normalize_warehouse_kind(raw: &str) -> ServerResult<&'static str> {
+    match raw.trim() {
+        "" | "mill" => Ok("mill"),
+        "custody" => Ok("custody"),
+        other => Err(ServerError::BadRequest(format!(
+            "ประเภทโกดังไม่ถูกต้อง: {other} (ต้องเป็น mill หรือ custody)"
+        ))),
+    }
+}
+
+fn normalize_warehouse_kind_filter(raw: Option<&str>) -> ServerResult<Option<&'static str>> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("mill") => Ok(Some("mill")),
+        Some("custody") => Ok(Some("custody")),
+        Some(other) => Err(ServerError::BadRequest(format!(
+            "ตัวกรองประเภทโกดังไม่ถูกต้อง: {other} (ต้องเป็น mill, custody หรือ all)"
+        ))),
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Warehouses & Stock
@@ -230,17 +267,25 @@ pub async fn list_warehouses(
     auth: AuthContext,
     Query(q): Query<ActiveOnlyQuery>,
 ) -> ServerResult<Json<Vec<CloudWarehouse>>> {
-    auth.require_permission("warehouse.view")?;
+    auth.require_any_permission(&[
+        "warehouse.view",
+        "custom_milling.view",
+        "custom_milling.intake",
+        "custom_milling.mill",
+    ])?;
+    let kind_filter = normalize_warehouse_kind_filter(q.warehouse_kind.as_deref())?;
     let rows = sqlx::query(
         "SELECT id, code, name, location, capacity_tons::FLOAT8 AS capacity_tons,
-                is_active, version, created_at, updated_at
+                warehouse_kind, is_active, version, created_at, updated_at
          FROM warehouses
          WHERE mill_id = $1 AND deleted_at IS NULL
            AND ($2 = FALSE OR is_active = TRUE)
+           AND ($3::TEXT IS NULL OR warehouse_kind = $3)
          ORDER BY code ASC",
     )
     .bind(auth.mill_id)
     .bind(q.active_only)
+    .bind(kind_filter)
     .fetch_all(&state.pool)
     .await?;
 
@@ -252,6 +297,7 @@ pub async fn list_warehouses(
                 name: r.get("name"),
                 location: r.get("location"),
                 capacity_tons: r.get("capacity_tons"),
+                warehouse_kind: r.get("warehouse_kind"),
                 is_active: r.get("is_active"),
                 version: r.get("version"),
                 created_at: r.get("created_at"),
@@ -296,6 +342,7 @@ async fn upsert_warehouse_inner(
     if !req.capacity_tons.is_finite() || req.capacity_tons < 0.0 {
         return Err(ServerError::BadRequest("ความจุโกดังต้องเป็นตัวเลขไม่ติดลบ".into()));
     }
+    let warehouse_kind = normalize_warehouse_kind(&req.warehouse_kind)?;
 
     let origin = auth.device_id.as_deref().unwrap_or("cloud");
     let mut tx = state.pool.begin().await?;
@@ -305,13 +352,14 @@ async fn upsert_warehouse_inner(
     };
 
     let row = sqlx::query(
-        "INSERT INTO warehouses (id, mill_id, code, name, location, capacity_tons, is_active, origin_device_id, synced_at)
-         VALUES ($1, $2, $3, $4, $5, $6::FLOAT8::NUMERIC, $7, $8, now())
+        "INSERT INTO warehouses (id, mill_id, code, name, location, capacity_tons, warehouse_kind, is_active, origin_device_id, synced_at)
+         VALUES ($1, $2, $3, $4, $5, $6::FLOAT8::NUMERIC, $7, $8, $9, now())
          ON CONFLICT (id) DO UPDATE SET
             code = EXCLUDED.code,
             name = EXCLUDED.name,
             location = EXCLUDED.location,
             capacity_tons = EXCLUDED.capacity_tons,
+            warehouse_kind = EXCLUDED.warehouse_kind,
             is_active = EXCLUDED.is_active,
             version = warehouses.version + 1,
             updated_at = now(),
@@ -319,7 +367,7 @@ async fn upsert_warehouse_inner(
             origin_device_id = EXCLUDED.origin_device_id
          WHERE warehouses.mill_id = $2
          RETURNING id, code, name, location, capacity_tons::FLOAT8 AS capacity_tons,
-                   is_active, version, created_at, updated_at, row_to_json(warehouses.*) AS snap",
+                   warehouse_kind, is_active, version, created_at, updated_at, row_to_json(warehouses.*) AS snap",
     )
     .bind(id)
     .bind(auth.mill_id)
@@ -327,6 +375,7 @@ async fn upsert_warehouse_inner(
     .bind(name)
     .bind(req.location.trim())
     .bind(req.capacity_tons)
+    .bind(warehouse_kind)
     .bind(req.is_active)
     .bind(origin)
     .fetch_one(&mut *tx)
@@ -353,6 +402,7 @@ async fn upsert_warehouse_inner(
         name: row.get("name"),
         location: row.get("location"),
         capacity_tons: row.get("capacity_tons"),
+        warehouse_kind: row.get("warehouse_kind"),
         is_active: row.get("is_active"),
         version: row.get("version"),
         created_at: row.get("created_at"),
@@ -363,12 +413,19 @@ async fn upsert_warehouse_inner(
 pub async fn get_warehouse_stock_summary(
     State(state): State<AppState>,
     auth: AuthContext,
+    Query(q): Query<StockSummaryQuery>,
 ) -> ServerResult<Json<Vec<CloudWarehouseStockRow>>> {
-    auth.require_permission("warehouse.view")?;
+    auth.require_any_permission(&[
+        "warehouse.view",
+        "custom_milling.view",
+        "custom_milling.report",
+    ])?;
+    let kind_filter = normalize_warehouse_kind_filter(q.warehouse_kind.as_deref())?;
 
     let rows = sqlx::query(
         "SELECT sm.warehouse_id,
                 COALESCE(w.name, MAX(sm.warehouse_name_snapshot)) AS warehouse_name,
+                COALESCE(w.warehouse_kind, 'mill') AS warehouse_kind,
                 sm.product_id,
                 COALESCE(p.name, MAX(sm.product_name_snapshot)) AS product_name,
                 COALESCE(p.category, MAX(sm.product_category_snapshot)) AS product_category,
@@ -377,12 +434,16 @@ pub async fn get_warehouse_stock_summary(
          LEFT JOIN warehouses w ON w.id = sm.warehouse_id
          LEFT JOIN products p ON p.id = sm.product_id
          WHERE sm.mill_id = $1
-         GROUP BY sm.warehouse_id, w.name, sm.product_id, p.name, p.category,
+           AND ($2::UUID IS NULL OR sm.warehouse_id = $2)
+           AND ($3::TEXT IS NULL OR COALESCE(w.warehouse_kind, 'mill') = $3)
+         GROUP BY sm.warehouse_id, w.name, w.warehouse_kind, sm.product_id, p.name, p.category,
                   COALESCE(sm.product_id::TEXT, sm.product_name_snapshot)
          HAVING ABS(COALESCE(SUM(sm.quantity_kg), 0)) > 0.0001
          ORDER BY warehouse_name ASC, product_name ASC",
     )
     .bind(auth.mill_id)
+    .bind(q.warehouse_id)
+    .bind(kind_filter)
     .fetch_all(&state.pool)
     .await?;
 
@@ -393,6 +454,7 @@ pub async fn get_warehouse_stock_summary(
                 CloudWarehouseStockRow {
                     warehouse_id: r.get("warehouse_id"),
                     warehouse_name: r.get("warehouse_name"),
+                    warehouse_kind: r.get("warehouse_kind"),
                     product_id: r.get("product_id"),
                     product_name: r.get("product_name"),
                     product_category: r.get("product_category"),

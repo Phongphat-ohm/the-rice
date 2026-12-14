@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::custom_milling::CustomMillingOrderStatus;
 use crate::error::{CoreError, CoreResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,12 +126,40 @@ pub fn validate_payment_transition(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncEntityClass {
-    /// `stock_movements`, `audit_logs`, `milling_revisions`
+    /// `stock_movements`, `audit_logs`, `milling_revisions`,
+    /// `custom_milling_run_orders`, `custom_milling_byproducts`, `custom_milling_pickups`
     AppendOnly,
-    /// `weigh_tickets`, `milling_batches`
+    /// `weigh_tickets`, `milling_batches`,
+    /// `custom_milling_orders`, `custom_milling_bags`, `custom_milling_runs`
     StateMachine,
-    /// `companies`, `products`, `warehouses`, `users`, `roles`, `app_settings`
+    /// `companies`, `products`, `warehouses`, `users`, `roles`, `app_settings`,
+    /// `custom_milling_customers`
     LastWriteWins,
+}
+
+/// Classify a syncable table into its Hybrid Conflict Policy category.
+pub fn sync_entity_class_for_table(table: &str) -> Option<SyncEntityClass> {
+    match table {
+        "stock_movements"
+        | "audit_logs"
+        | "milling_revisions"
+        | "custom_milling_run_orders"
+        | "custom_milling_byproducts"
+        | "custom_milling_pickups" => Some(SyncEntityClass::AppendOnly),
+        "weigh_tickets"
+        | "milling_batches"
+        | "custom_milling_orders"
+        | "custom_milling_bags"
+        | "custom_milling_runs" => Some(SyncEntityClass::StateMachine),
+        "companies"
+        | "products"
+        | "warehouses"
+        | "users"
+        | "roles"
+        | "app_settings"
+        | "custom_milling_customers" => Some(SyncEntityClass::LastWriteWins),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +289,79 @@ pub fn evaluate_ticket_sync_conflict(
         (TicketStatus::Completed, TicketStatus::PendingOut) => ConflictDecision::IgnoreDuplicate,
         (TicketStatus::Voided, _) => ConflictDecision::IgnoreDuplicate,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomMillingOrderSyncSnapshot {
+    pub status: CustomMillingOrderStatus,
+    pub version: i64,
+    pub milled_rice_kg: f64,
+    pub picked_up_kg: f64,
+    pub origin_device_id: String,
+}
+
+/// Custom-milling order State Machine + Conflict Queue evaluation for multi-device Cloud Sync:
+/// - Exact replay at same/lower version -> `IgnoreDuplicate`
+/// - Concurrent `picked_up` vs `voided` divergence -> `Conflict`
+/// - Concurrent milled rice weight divergence once `ready`/`partial_pickup`/`picked_up` -> `Conflict`
+/// - Monotonic forward progression -> `Apply`
+/// - Stale/regressive state -> `IgnoreDuplicate`
+pub fn evaluate_cm_order_sync_conflict(
+    local: &CustomMillingOrderSyncSnapshot,
+    incoming: &CustomMillingOrderSyncSnapshot,
+) -> ConflictDecision {
+    use CustomMillingOrderStatus::*;
+
+    // 1. Exact idempotent replay
+    if local.status == incoming.status
+        && (local.milled_rice_kg - incoming.milled_rice_kg).abs() < 1e-6
+        && (local.picked_up_kg - incoming.picked_up_kg).abs() < 1e-6
+        && incoming.version <= local.version
+    {
+        return ConflictDecision::IgnoreDuplicate;
+    }
+
+    // 2. Concurrent picked_up vs voided conflict
+    let local_picked_incoming_void = local.status == PickedUp
+        && incoming.status == Voided
+        && incoming.version <= local.version;
+    let local_void_incoming_picked = local.status == Voided && incoming.status == PickedUp;
+    if local_picked_incoming_void || local_void_incoming_picked {
+        return ConflictDecision::Conflict {
+            reason: "ความขัดแย้งระหว่างการรับข้าวสารคืนและการยกเลิกใบฝากสีจากคนละเครื่อง (picked_up vs voided)"
+                .into(),
+        };
+    }
+
+    // 3. Concurrent divergent milled rice output once milled
+    let local_has_output = matches!(local.status, Ready | PartialPickup | PickedUp);
+    let incoming_has_output = matches!(incoming.status, Ready | PartialPickup | PickedUp);
+    if local_has_output
+        && incoming_has_output
+        && (local.milled_rice_kg - incoming.milled_rice_kg).abs() >= 1e-6
+        && incoming.version <= local.version
+    {
+        return ConflictDecision::Conflict {
+            reason: "ใบฝากสีเดียวกันถูกบันทึกน้ำหนักข้าวสารต่างกันพร้อมกันจากคนละเครื่อง".into(),
+        };
+    }
+
+    // 4. Terminal voided rejects older non-voided updates
+    if local.status == Voided && incoming.status != Voided {
+        return ConflictDecision::IgnoreDuplicate;
+    }
+
+    // 5. Monotonic forward progression or newer version
+    if incoming.status.rank() > local.status.rank() {
+        return ConflictDecision::Apply;
+    }
+    if incoming.status == local.status
+        && (incoming.version > local.version || incoming.picked_up_kg > local.picked_up_kg + 1e-6)
+    {
+        return ConflictDecision::Apply;
+    }
+
+    ConflictDecision::IgnoreDuplicate
 }
 
 #[cfg(test)]
@@ -448,6 +550,103 @@ mod tests {
         };
         assert!(matches!(
             evaluate_ticket_sync_conflict(&base_completed, &divergent_completion),
+            ConflictDecision::Conflict { .. }
+        ));
+    }
+
+    #[test]
+    fn test_custom_milling_table_classification_and_sync_conflicts() {
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_customers"),
+            Some(SyncEntityClass::LastWriteWins)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_orders"),
+            Some(SyncEntityClass::StateMachine)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_bags"),
+            Some(SyncEntityClass::StateMachine)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_runs"),
+            Some(SyncEntityClass::StateMachine)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_run_orders"),
+            Some(SyncEntityClass::AppendOnly)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_byproducts"),
+            Some(SyncEntityClass::AppendOnly)
+        );
+        assert_eq!(
+            sync_entity_class_for_table("custom_milling_pickups"),
+            Some(SyncEntityClass::AppendOnly)
+        );
+        assert_eq!(sync_entity_class_for_table("unknown_table"), None);
+
+        let ready = CustomMillingOrderSyncSnapshot {
+            status: CustomMillingOrderStatus::Ready,
+            version: 3,
+            milled_rice_kg: 160.0,
+            picked_up_kg: 0.0,
+            origin_device_id: "S1".into(),
+        };
+
+        // 1. Idempotent replay
+        assert_eq!(
+            evaluate_cm_order_sync_conflict(&ready, &ready),
+            ConflictDecision::IgnoreDuplicate
+        );
+
+        // 2. Forward transition to picked_up
+        let picked = CustomMillingOrderSyncSnapshot {
+            status: CustomMillingOrderStatus::PickedUp,
+            version: 4,
+            picked_up_kg: 160.0,
+            origin_device_id: "S2".into(),
+            ..ready.clone()
+        };
+        assert_eq!(
+            evaluate_cm_order_sync_conflict(&ready, &picked),
+            ConflictDecision::Apply
+        );
+
+        // 3. Concurrent picked_up (v4) vs voided (v4) -> Conflict
+        let concurrent_void = CustomMillingOrderSyncSnapshot {
+            status: CustomMillingOrderStatus::Voided,
+            version: 4,
+            origin_device_id: "S1".into(),
+            ..ready.clone()
+        };
+        assert!(matches!(
+            evaluate_cm_order_sync_conflict(&picked, &concurrent_void),
+            ConflictDecision::Conflict { .. }
+        ));
+        assert!(matches!(
+            evaluate_cm_order_sync_conflict(&concurrent_void, &picked),
+            ConflictDecision::Conflict { .. }
+        ));
+
+        // 4. Subsequent intentional void (v5 > v4) -> Apply
+        let intentional_void = CustomMillingOrderSyncSnapshot {
+            version: 5,
+            ..concurrent_void
+        };
+        assert_eq!(
+            evaluate_cm_order_sync_conflict(&picked, &intentional_void),
+            ConflictDecision::Apply
+        );
+
+        // 5. Concurrent divergent milled_rice_kg at same version -> Conflict
+        let divergent_milled = CustomMillingOrderSyncSnapshot {
+            milled_rice_kg: 175.0,
+            origin_device_id: "S2".into(),
+            ..ready.clone()
+        };
+        assert!(matches!(
+            evaluate_cm_order_sync_conflict(&ready, &divergent_milled),
             ConflictDecision::Conflict { .. }
         ));
     }

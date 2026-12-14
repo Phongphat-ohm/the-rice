@@ -1,16 +1,26 @@
 import type { SessionUser } from "../types/models";
 import { getCapabilities, type RuntimeCapabilities } from "./api";
 
+export const CUSTOM_MILLING_PERMISSIONS = {
+  VIEW: "custom_milling.view",
+  INTAKE: "custom_milling.intake",
+  MILL: "custom_milling.mill",
+  PICKUP: "custom_milling.pickup",
+  VOID: "custom_milling.void",
+  REPORT: "custom_milling.report",
+} as const;
+
 export const TAB_PERMISSION_MAP: Record<string, string | string[] | null> = {
   dashboard: "dashboard.view",
   buy: "buy.view",
   sell: "sell.view",
   payments: "payments.view",
-  milling: "milling.view",
+  milling: ["milling.view", CUSTOM_MILLING_PERMISSIONS.MILL, CUSTOM_MILLING_PERMISSIONS.VIEW],
+  custom_milling: CUSTOM_MILLING_PERMISSIONS.VIEW,
   warehouse: "warehouse.view",
   products: "products.view",
   companies: "companies.view",
-  reports: "reports.view",
+  reports: ["reports.view", CUSTOM_MILLING_PERMISSIONS.REPORT],
   access: ["settings.users", "settings.roles"],
   settings: null, // Everyone can access Settings (at minimum "Change Password")
 };
@@ -21,6 +31,7 @@ const TAB_FALLBACK_ORDER = [
   "sell",
   "payments",
   "milling",
+  "custom_milling",
   "warehouse",
   "products",
   "companies",

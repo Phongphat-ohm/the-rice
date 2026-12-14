@@ -35,6 +35,13 @@ pub fn apply_pulled_events(
                 "roles" => apply_role(tx, ev, mill_id)?,
                 "users" => apply_user(tx, ev, mill_id)?,
                 "audit_logs" => apply_audit_log(tx, ev, mill_id)?,
+                "custom_milling_customers" => apply_cm_customer(tx, ev, mill_id)?,
+                "custom_milling_orders" => apply_cm_order(tx, ev, mill_id)?,
+                "custom_milling_runs" => apply_cm_run(tx, ev, mill_id)?,
+                "custom_milling_bags" => apply_cm_bag(tx, ev, mill_id)?,
+                "custom_milling_run_orders" => apply_cm_run_order(tx, ev, mill_id)?,
+                "custom_milling_byproducts" => apply_cm_byproduct(tx, ev, mill_id)?,
+                "custom_milling_pickups" => apply_cm_pickup(tx, ev, mill_id)?,
                 _ => false,
             };
             if applied {
@@ -399,6 +406,7 @@ fn apply_milling_batch(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str)
     let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
     let updated_at = str_f(p, "updated_at").unwrap_or_else(|| ev.created_at.clone());
     let version = i64_f(p, "version").unwrap_or(1);
+    let run_id = find_id_by_uuid(tx, "custom_milling_runs", str_f(p, "run_id").as_deref())?;
 
     let existing_id = find_id_by_uuid(tx, "milling_batches", Some(&ev.entity_uuid))?.or_else(|| {
         tx.query_row(
@@ -412,13 +420,15 @@ fn apply_milling_batch(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str)
     if let Some(id) = existing_id {
         tx.execute(
             "UPDATE milling_batches SET
-                status = ?1, completed_at = ?2, total_input_kg = ?3, total_output_kg = ?4,
-                milled_rice_kg = ?5, loss_kg = ?6, loss_percent = ?7, yield_percent = ?8,
-                milled_rice_percent = ?9, remarks = ?10, void_reason = ?11, voided_by = ?12,
-                voided_at = ?13, uuid = ?14, mill_id = ?15, version = MAX(COALESCE(version, 1), ?16),
-                updated_at = ?17, synced_at = ?18, origin_device_id = ?19
-             WHERE id = ?20",
+                run_id = COALESCE(?1, run_id),
+                status = ?2, completed_at = ?3, total_input_kg = ?4, total_output_kg = ?5,
+                milled_rice_kg = ?6, loss_kg = ?7, loss_percent = ?8, yield_percent = ?9,
+                milled_rice_percent = ?10, remarks = ?11, void_reason = ?12, voided_by = ?13,
+                voided_at = ?14, uuid = ?15, mill_id = ?16, version = MAX(COALESCE(version, 1), ?17),
+                updated_at = ?18, synced_at = ?19, origin_device_id = ?20
+             WHERE id = ?21",
             params![
+                run_id,
                 str_f(p, "status").unwrap_or_else(|| "in_progress".into()),
                 str_f(p, "completed_at"),
                 f64_f(p, "total_input_kg").unwrap_or(0.0),
@@ -444,15 +454,16 @@ fn apply_milling_batch(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str)
     } else {
         tx.execute(
             "INSERT INTO milling_batches (
-                batch_no, status, started_at, completed_at, total_input_kg, total_output_kg,
+                run_id, batch_no, status, started_at, completed_at, total_input_kg, total_output_kg,
                 milled_rice_kg, loss_kg, loss_percent, yield_percent, milled_rice_percent,
                 remarks, void_reason, voided_by, voided_at, created_by, created_at, updated_at,
                 uuid, mill_id, version, synced_at, origin_device_id
              ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-                ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
              )",
             params![
+                run_id,
                 batch_no,
                 str_f(p, "status").unwrap_or_else(|| "in_progress".into()),
                 str_f(p, "started_at").unwrap_or_else(|| created_at.clone()),
@@ -640,6 +651,416 @@ fn bool_f(v: &Value, k: &str) -> Option<bool> {
         .and_then(|x| x.as_bool().or_else(|| x.as_i64().map(|n| n != 0)))
 }
 
+fn apply_cm_customer(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    let p = &ev.payload;
+    let full_name = str_f(p, "full_name").unwrap_or_default();
+    if full_name.is_empty() {
+        return Ok(false);
+    }
+    let phone = str_f(p, "phone").unwrap_or_default();
+    let phone_norm = str_f(p, "phone_normalized")
+        .unwrap_or_else(|| phone.chars().filter(|c| c.is_ascii_digit()).collect());
+    let address = str_f(p, "address").unwrap_or_default();
+    let note = str_f(p, "note").unwrap_or_default();
+    let is_active = if bool_f(p, "is_active").unwrap_or(true) { 1 } else { 0 };
+    let version = i64_f(p, "version").unwrap_or(1);
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let updated_at = str_f(p, "updated_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    if let Some(id) = find_id_by_uuid(tx, "custom_milling_customers", Some(&ev.entity_uuid))? {
+        tx.execute(
+            "UPDATE custom_milling_customers
+             SET full_name = ?1, phone = ?2, phone_normalized = ?3, address = ?4, note = ?5,
+                 is_active = ?6, mill_id = ?7, version = MAX(COALESCE(version, 1), ?8),
+                 updated_at = ?9, synced_at = ?10, origin_device_id = ?11
+             WHERE id = ?12",
+            params![full_name, phone, phone_norm, address, note, is_active, mill_id, version, updated_at, now, ev.origin_device_id, id],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO custom_milling_customers (
+                full_name, phone, phone_normalized, address, note, is_active, created_at,
+                uuid, mill_id, version, updated_at, synced_at, origin_device_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![full_name, phone, phone_norm, address, note, is_active, created_at, ev.entity_uuid, mill_id, version, updated_at, now, ev.origin_device_id],
+        )?;
+    }
+    Ok(true)
+}
+
+fn apply_cm_order(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    let p = &ev.payload;
+    let order_no = str_f(p, "order_no").unwrap_or_default();
+    let public_token = str_f(p, "public_token").unwrap_or_default();
+    if order_no.is_empty() || public_token.is_empty() {
+        return Ok(false);
+    }
+    let queue_code = str_f(p, "queue_code").unwrap_or_default();
+    let customer_id = find_id_by_uuid(tx, "custom_milling_customers", str_f(p, "customer_id").as_deref())?;
+    let customer_name = str_f(p, "customer_name_snapshot").unwrap_or_default();
+    let customer_phone = str_f(p, "customer_phone_snapshot").unwrap_or_default();
+    let product_id = find_id_by_uuid(tx, "products", str_f(p, "product_id").as_deref())?;
+    let rice_variety = str_f(p, "rice_variety_snapshot").unwrap_or_default();
+    let custody_wh_id = find_id_by_uuid(tx, "warehouses", str_f(p, "custody_warehouse_id").as_deref())?;
+    let custody_wh_name = str_f(p, "custody_warehouse_name_snapshot").unwrap_or_default();
+    let paddy_bags = i64_f(p, "paddy_bags").unwrap_or(1).max(1);
+    let paddy_weight_kg = f64_f(p, "paddy_weight_kg");
+    let milled_rice_kg = f64_f(p, "milled_rice_kg").unwrap_or(0.0);
+    let milled_rice_bags = i64_f(p, "milled_rice_bags");
+    let yield_percent = f64_f(p, "yield_percent");
+    let picked_up_kg = f64_f(p, "picked_up_kg").unwrap_or(0.0);
+    let picked_up_bags = i64_f(p, "picked_up_bags").unwrap_or(0);
+    let fee_mode = str_f(p, "fee_mode").unwrap_or_else(|| "byproduct_exchange".into());
+    let fee_unit = str_f(p, "fee_unit").unwrap_or_else(|| "per_bag".into());
+    let fee_rate = f64_f(p, "fee_rate").unwrap_or(0.0);
+    let service_fee = f64_f(p, "service_fee").unwrap_or(0.0);
+    let payment_status = str_f(p, "payment_status").unwrap_or_else(|| "unpaid".into());
+    let payment_method = str_f(p, "payment_method").unwrap_or_default();
+    let payment_reference = str_f(p, "payment_reference").unwrap_or_default();
+    let paid_at = str_f(p, "paid_at");
+    let paid_by = str_f(p, "paid_by");
+    let status = str_f(p, "status").unwrap_or_else(|| "queued".into());
+    let remarks = str_f(p, "remarks").unwrap_or_default();
+    let void_reason = str_f(p, "void_reason");
+    let voided_by = str_f(p, "voided_by");
+    let voided_at = str_f(p, "voided_at");
+    let created_by = str_f(p, "created_by").unwrap_or_else(|| "sync".into());
+    let version = i64_f(p, "version").unwrap_or(1);
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let updated_at = str_f(p, "updated_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    if let Some(id) = find_id_by_uuid(tx, "custom_milling_orders", Some(&ev.entity_uuid))? {
+        tx.execute(
+            "UPDATE custom_milling_orders
+             SET order_no = ?1, queue_code = ?2, public_token = ?3, customer_id = ?4,
+                 customer_name_snapshot = ?5, customer_phone_snapshot = ?6,
+                 product_id = ?7, rice_variety_snapshot = ?8,
+                 custody_warehouse_id = ?9, custody_warehouse_name_snapshot = ?10,
+                 paddy_bags = ?11, paddy_weight_kg = ?12, milled_rice_kg = ?13, milled_rice_bags = ?14,
+                 yield_percent = ?15, picked_up_kg = ?16, picked_up_bags = ?17,
+                 fee_mode = ?18, fee_unit = ?19, fee_rate = ?20, service_fee = ?21,
+                 payment_status = ?22, payment_method = ?23, payment_reference = ?24,
+                 paid_at = ?25, paid_by = ?26, status = ?27, remarks = ?28,
+                 void_reason = ?29, voided_by = ?30, voided_at = ?31,
+                 mill_id = ?32, version = MAX(COALESCE(version, 1), ?33),
+                 updated_at = ?34, synced_at = ?35, origin_device_id = ?36
+             WHERE id = ?37",
+            params![
+                order_no, queue_code, public_token, customer_id,
+                customer_name, customer_phone,
+                product_id, rice_variety,
+                custody_wh_id, custody_wh_name,
+                paddy_bags, paddy_weight_kg, milled_rice_kg, milled_rice_bags,
+                yield_percent, picked_up_kg, picked_up_bags,
+                fee_mode, fee_unit, fee_rate, service_fee,
+                payment_status, payment_method, payment_reference,
+                paid_at, paid_by, status, remarks,
+                void_reason, voided_by, voided_at,
+                mill_id, version, updated_at, now, ev.origin_device_id, id
+            ],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO custom_milling_orders (
+                order_no, queue_code, public_token, customer_id,
+                customer_name_snapshot, customer_phone_snapshot,
+                product_id, rice_variety_snapshot,
+                custody_warehouse_id, custody_warehouse_name_snapshot,
+                paddy_bags, paddy_weight_kg, milled_rice_kg, milled_rice_bags,
+                yield_percent, picked_up_kg, picked_up_bags,
+                fee_mode, fee_unit, fee_rate, service_fee,
+                payment_status, payment_method, payment_reference,
+                paid_at, paid_by, status, remarks,
+                void_reason, voided_by, voided_at, created_by, created_at,
+                uuid, mill_id, version, updated_at, synced_at, origin_device_id
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+                ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
+                ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39
+             )
+             ON CONFLICT(order_no) DO UPDATE SET
+                status = excluded.status, milled_rice_kg = excluded.milled_rice_kg,
+                milled_rice_bags = excluded.milled_rice_bags, yield_percent = excluded.yield_percent,
+                picked_up_kg = excluded.picked_up_kg, picked_up_bags = excluded.picked_up_bags,
+                payment_status = excluded.payment_status, payment_method = excluded.payment_method,
+                payment_reference = excluded.payment_reference, paid_at = excluded.paid_at,
+                paid_by = excluded.paid_by, void_reason = excluded.void_reason,
+                voided_by = excluded.voided_by, voided_at = excluded.voided_at,
+                uuid = excluded.uuid, mill_id = excluded.mill_id,
+                version = MAX(COALESCE(custom_milling_orders.version, 1), excluded.version),
+                updated_at = excluded.updated_at, synced_at = excluded.synced_at,
+                origin_device_id = excluded.origin_device_id",
+            params![
+                order_no, queue_code, public_token, customer_id,
+                customer_name, customer_phone,
+                product_id, rice_variety,
+                custody_wh_id, custody_wh_name,
+                paddy_bags, paddy_weight_kg, milled_rice_kg, milled_rice_bags,
+                yield_percent, picked_up_kg, picked_up_bags,
+                fee_mode, fee_unit, fee_rate, service_fee,
+                payment_status, payment_method, payment_reference,
+                paid_at, paid_by, status, remarks,
+                void_reason, voided_by, voided_at, created_by, created_at,
+                ev.entity_uuid, mill_id, version, updated_at, now, ev.origin_device_id
+            ],
+        )?;
+    }
+    Ok(true)
+}
+
+fn apply_cm_run(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    let p = &ev.payload;
+    let run_no = str_f(p, "run_no").unwrap_or_default();
+    if run_no.is_empty() {
+        return Ok(false);
+    }
+    let status = str_f(p, "status").unwrap_or_else(|| "open".into());
+    let started_at = str_f(p, "started_at").unwrap_or_else(|| ev.created_at.clone());
+    let completed_at = str_f(p, "completed_at");
+    let total_orders = i64_f(p, "total_orders").unwrap_or(0);
+    let total_paddy_bags = i64_f(p, "total_paddy_bags").unwrap_or(0);
+    let weighed_paddy_kg = f64_f(p, "weighed_paddy_kg").unwrap_or(0.0);
+    let total_milled_rice_kg = f64_f(p, "total_milled_rice_kg").unwrap_or(0.0);
+    let total_milled_rice_bags = i64_f(p, "total_milled_rice_bags").unwrap_or(0);
+    let total_byproducts_kg = f64_f(p, "total_byproducts_kg").unwrap_or(0.0);
+    let yield_pct = f64_f(p, "milled_rice_yield_percent");
+    let remarks = str_f(p, "remarks").unwrap_or_default();
+    let void_reason = str_f(p, "void_reason");
+    let voided_by = str_f(p, "voided_by");
+    let voided_at = str_f(p, "voided_at");
+    let created_by = str_f(p, "created_by").unwrap_or_else(|| "sync".into());
+    let version = i64_f(p, "version").unwrap_or(1);
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let updated_at = str_f(p, "updated_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    if let Some(id) = find_id_by_uuid(tx, "custom_milling_runs", Some(&ev.entity_uuid))? {
+        tx.execute(
+            "UPDATE custom_milling_runs
+             SET run_no = ?1, status = ?2, started_at = ?3, completed_at = ?4,
+                 total_orders = ?5, total_paddy_bags = ?6, weighed_paddy_kg = ?7,
+                 total_milled_rice_kg = ?8, total_milled_rice_bags = ?9,
+                 total_byproducts_kg = ?10, milled_rice_yield_percent = ?11,
+                 remarks = ?12, void_reason = ?13, voided_by = ?14, voided_at = ?15,
+                 mill_id = ?16, version = MAX(COALESCE(version, 1), ?17),
+                 updated_at = ?18, synced_at = ?19, origin_device_id = ?20
+             WHERE id = ?21",
+            params![
+                run_no, status, started_at, completed_at,
+                total_orders, total_paddy_bags, weighed_paddy_kg,
+                total_milled_rice_kg, total_milled_rice_bags,
+                total_byproducts_kg, yield_pct,
+                remarks, void_reason, voided_by, voided_at,
+                mill_id, version, updated_at, now, ev.origin_device_id, id
+            ],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO custom_milling_runs (
+                run_no, status, started_at, completed_at,
+                total_orders, total_paddy_bags, weighed_paddy_kg,
+                total_milled_rice_kg, total_milled_rice_bags,
+                total_byproducts_kg, milled_rice_yield_percent,
+                remarks, void_reason, voided_by, voided_at, created_by, created_at,
+                uuid, mill_id, version, updated_at, synced_at, origin_device_id
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                ?18, ?19, ?20, ?21, ?22, ?23
+             )
+             ON CONFLICT(run_no) DO UPDATE SET
+                status = excluded.status, completed_at = excluded.completed_at,
+                total_orders = excluded.total_orders, total_paddy_bags = excluded.total_paddy_bags,
+                weighed_paddy_kg = excluded.weighed_paddy_kg, total_milled_rice_kg = excluded.total_milled_rice_kg,
+                total_milled_rice_bags = excluded.total_milled_rice_bags,
+                total_byproducts_kg = excluded.total_byproducts_kg,
+                milled_rice_yield_percent = excluded.milled_rice_yield_percent,
+                remarks = excluded.remarks, void_reason = excluded.void_reason,
+                voided_by = excluded.voided_by, voided_at = excluded.voided_at,
+                uuid = excluded.uuid, mill_id = excluded.mill_id,
+                version = MAX(COALESCE(custom_milling_runs.version, 1), excluded.version),
+                updated_at = excluded.updated_at, synced_at = excluded.synced_at,
+                origin_device_id = excluded.origin_device_id",
+            params![
+                run_no, status, started_at, completed_at,
+                total_orders, total_paddy_bags, weighed_paddy_kg,
+                total_milled_rice_kg, total_milled_rice_bags,
+                total_byproducts_kg, yield_pct,
+                remarks, void_reason, voided_by, voided_at, created_by, created_at,
+                ev.entity_uuid, mill_id, version, updated_at, now, ev.origin_device_id
+            ],
+        )?;
+    }
+    Ok(true)
+}
+
+fn apply_cm_bag(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    let p = &ev.payload;
+    let bag_tag_code = str_f(p, "bag_tag_code").unwrap_or_default();
+    let Some(order_id) = find_id_by_uuid(tx, "custom_milling_orders", str_f(p, "order_id").as_deref())? else {
+        return Ok(false);
+    };
+    if bag_tag_code.is_empty() {
+        return Ok(false);
+    }
+    let bag_index = i64_f(p, "bag_index").unwrap_or(1).max(1);
+    let bag_total = i64_f(p, "bag_total").unwrap_or(1).max(1);
+    let status = str_f(p, "status").unwrap_or_else(|| "waiting".into());
+    let run_id = find_id_by_uuid(tx, "custom_milling_runs", str_f(p, "run_id").as_deref())?;
+    let scanned_at = str_f(p, "scanned_at");
+    let scanned_by = str_f(p, "scanned_by");
+    let milled_at = str_f(p, "milled_at");
+    let version = i64_f(p, "version").unwrap_or(1);
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let updated_at = str_f(p, "updated_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    if let Some(id) = find_id_by_uuid(tx, "custom_milling_bags", Some(&ev.entity_uuid))? {
+        tx.execute(
+            "UPDATE custom_milling_bags
+             SET status = ?1, run_id = ?2, scanned_at = ?3, scanned_by = ?4, milled_at = ?5,
+                 mill_id = ?6, version = MAX(COALESCE(version, 1), ?7),
+                 updated_at = ?8, synced_at = ?9, origin_device_id = ?10
+             WHERE id = ?11",
+            params![status, run_id, scanned_at, scanned_by, milled_at, mill_id, version, updated_at, now, ev.origin_device_id, id],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO custom_milling_bags (
+                order_id, bag_index, bag_total, bag_tag_code, status, run_id,
+                scanned_at, scanned_by, milled_at, created_at,
+                uuid, mill_id, version, updated_at, synced_at, origin_device_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(bag_tag_code) DO UPDATE SET
+                status = excluded.status, run_id = excluded.run_id,
+                scanned_at = excluded.scanned_at, scanned_by = excluded.scanned_by,
+                milled_at = excluded.milled_at, uuid = excluded.uuid, mill_id = excluded.mill_id,
+                version = MAX(COALESCE(custom_milling_bags.version, 1), excluded.version),
+                updated_at = excluded.updated_at, synced_at = excluded.synced_at,
+                origin_device_id = excluded.origin_device_id",
+            params![
+                order_id, bag_index, bag_total, bag_tag_code, status, run_id,
+                scanned_at, scanned_by, milled_at, created_at,
+                ev.entity_uuid, mill_id, version, updated_at, now, ev.origin_device_id
+            ],
+        )?;
+    }
+    Ok(true)
+}
+
+fn apply_cm_run_order(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    let p = &ev.payload;
+    let Some(run_id) = find_id_by_uuid(tx, "custom_milling_runs", str_f(p, "run_id").as_deref())? else {
+        return Ok(false);
+    };
+    let Some(order_id) = find_id_by_uuid(tx, "custom_milling_orders", str_f(p, "order_id").as_deref())? else {
+        return Ok(false);
+    };
+    let scanned_bags = i64_f(p, "scanned_bags").unwrap_or(0);
+    let milled_rice_kg = f64_f(p, "milled_rice_kg").unwrap_or(0.0);
+    let milled_rice_bags = i64_f(p, "milled_rice_bags");
+    let completed_at = str_f(p, "completed_at");
+    let completed_by = str_f(p, "completed_by");
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    tx.execute(
+        "INSERT INTO custom_milling_run_orders (
+            run_id, order_id, scanned_bags, milled_rice_kg, milled_rice_bags,
+            completed_at, completed_by, created_at,
+            uuid, mill_id, synced_at, origin_device_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(run_id, order_id) DO UPDATE SET
+            scanned_bags = excluded.scanned_bags,
+            milled_rice_kg = excluded.milled_rice_kg,
+            milled_rice_bags = excluded.milled_rice_bags,
+            completed_at = excluded.completed_at,
+            completed_by = excluded.completed_by,
+            uuid = excluded.uuid,
+            synced_at = excluded.synced_at",
+        params![
+            run_id, order_id, scanned_bags, milled_rice_kg, milled_rice_bags,
+            completed_at, completed_by, created_at,
+            ev.entity_uuid, mill_id, now, ev.origin_device_id
+        ],
+    )?;
+    Ok(true)
+}
+
+fn apply_cm_byproduct(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    if find_id_by_uuid(tx, "custom_milling_byproducts", Some(&ev.entity_uuid))?.is_some() {
+        return Ok(false);
+    }
+    let p = &ev.payload;
+    let Some(run_id) = find_id_by_uuid(tx, "custom_milling_runs", str_f(p, "run_id").as_deref())? else {
+        return Ok(false);
+    };
+    let kind = str_f(p, "kind").unwrap_or_else(|| "other".into());
+    let product_id = find_id_by_uuid(tx, "products", str_f(p, "product_id").as_deref())?;
+    let product_name = str_f(p, "product_name_snapshot").unwrap_or_default();
+    let wh_id = find_id_by_uuid(tx, "warehouses", str_f(p, "warehouse_id").as_deref())?;
+    let wh_name = str_f(p, "warehouse_name_snapshot").unwrap_or_default();
+    let quantity_kg = f64_f(p, "quantity_kg").unwrap_or(0.0);
+    if quantity_kg <= 0.0 {
+        return Ok(false);
+    }
+    let belongs_to_mill = if bool_f(p, "belongs_to_mill").unwrap_or(true) { 1 } else { 0 };
+    let note = str_f(p, "note").unwrap_or_default();
+    let created_by = str_f(p, "created_by").unwrap_or_else(|| "sync".into());
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    tx.execute(
+        "INSERT INTO custom_milling_byproducts (
+            run_id, kind, product_id, product_name_snapshot, warehouse_id, warehouse_name_snapshot,
+            quantity_kg, belongs_to_mill, note, created_by, created_at,
+            uuid, mill_id, synced_at, origin_device_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            run_id, kind, product_id, product_name, wh_id, wh_name,
+            quantity_kg, belongs_to_mill, note, created_by, created_at,
+            ev.entity_uuid, mill_id, now, ev.origin_device_id
+        ],
+    )?;
+    Ok(true)
+}
+
+fn apply_cm_pickup(tx: &Transaction<'_>, ev: &CloudPullEvent, mill_id: &str) -> AppResult<bool> {
+    if find_id_by_uuid(tx, "custom_milling_pickups", Some(&ev.entity_uuid))?.is_some() {
+        return Ok(false);
+    }
+    let p = &ev.payload;
+    let Some(order_id) = find_id_by_uuid(tx, "custom_milling_orders", str_f(p, "order_id").as_deref())? else {
+        return Ok(false);
+    };
+    let pickup_kg = f64_f(p, "pickup_kg").unwrap_or(0.0);
+    let pickup_bags = i64_f(p, "pickup_bags").unwrap_or(0);
+    let receiver_name = str_f(p, "receiver_name").unwrap_or_default();
+    let fee_paid = f64_f(p, "fee_paid").unwrap_or(0.0);
+    let payment_method = str_f(p, "payment_method").unwrap_or_default();
+    let payment_reference = str_f(p, "payment_reference").unwrap_or_default();
+    let note = str_f(p, "note").unwrap_or_default();
+    let created_by = str_f(p, "created_by").unwrap_or_else(|| "sync".into());
+    let created_at = str_f(p, "created_at").unwrap_or_else(|| ev.created_at.clone());
+    let now = Local::now().to_rfc3339();
+
+    tx.execute(
+        "INSERT INTO custom_milling_pickups (
+            order_id, pickup_kg, pickup_bags, receiver_name, fee_paid,
+            payment_method, payment_reference, note, created_by, created_at,
+            uuid, mill_id, synced_at, origin_device_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            order_id, pickup_kg, pickup_bags, receiver_name, fee_paid,
+            payment_method, payment_reference, note, created_by, created_at,
+            ev.entity_uuid, mill_id, now, ev.origin_device_id
+        ],
+    )?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,6 +1165,161 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
             .unwrap();
         assert_eq!(outbox_cnt, 0);
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_apply_pulled_custom_milling_events_without_outbox_echo() {
+        let tmp = std::env::temp_dir().join(format!(
+            "therice_apply_cm_test_{}",
+            Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let paths = AppPaths::initialize(tmp.clone()).unwrap();
+        let mut conn = open_connection(&paths.db_path).unwrap();
+        let mill_id = Uuid::now_v7().to_string();
+        conn.execute(
+            "UPDATE device_config SET mode = 'online', mill_id = ?1, device_id = 'dev-s2', station_code = 'S2' WHERE id = 1",
+            params![mill_id],
+        )
+        .unwrap();
+
+        let cust_uuid = Uuid::now_v7().to_string();
+        let ord_uuid = Uuid::now_v7().to_string();
+        let run_uuid = Uuid::now_v7().to_string();
+        let bag_uuid = Uuid::now_v7().to_string();
+        let ro_uuid = Uuid::now_v7().to_string();
+        let bp_uuid = Uuid::now_v7().to_string();
+        let pk_uuid = Uuid::now_v7().to_string();
+
+        let events = vec![
+            CloudPullEvent {
+                seq: 1,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_customers".into(),
+                entity_uuid: cust_uuid.clone(),
+                operation: "insert".into(),
+                payload: json!({ "full_name": "สมชาย", "phone": "081-234-5678", "phone_normalized": "0812345678" }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:00:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 2,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_orders".into(),
+                entity_uuid: ord_uuid.clone(),
+                operation: "insert".into(),
+                payload: json!({
+                    "order_no": "CM-S1-256912-0001",
+                    "queue_code": "S1-Q001",
+                    "public_token": "tok_sync_test_01",
+                    "customer_id": cust_uuid,
+                    "customer_name_snapshot": "สมชาย",
+                    "customer_phone_snapshot": "081-234-5678",
+                    "rice_variety_snapshot": "หอมมะลิ",
+                    "paddy_bags": 3,
+                    "paddy_weight_kg": 150.0,
+                    "milled_rice_kg": 95.0,
+                    "picked_up_kg": 95.0,
+                    "status": "picked_up",
+                    "created_by": "admin"
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:01:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 3,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_runs".into(),
+                entity_uuid: run_uuid.clone(),
+                operation: "insert".into(),
+                payload: json!({
+                    "run_no": "CMR-S1-256912-0001",
+                    "status": "completed",
+                    "total_orders": 1,
+                    "total_paddy_bags": 3,
+                    "total_milled_rice_kg": 95.0,
+                    "total_byproducts_kg": 25.0,
+                    "created_by": "admin"
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:02:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 4,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_bags".into(),
+                entity_uuid: bag_uuid,
+                operation: "insert".into(),
+                payload: json!({
+                    "order_id": ord_uuid,
+                    "bag_index": 1,
+                    "bag_total": 3,
+                    "bag_tag_code": "CM-S1-256912-0001-01/03",
+                    "status": "milled",
+                    "run_id": run_uuid
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:03:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 5,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_run_orders".into(),
+                entity_uuid: ro_uuid,
+                operation: "insert".into(),
+                payload: json!({
+                    "run_id": run_uuid,
+                    "order_id": ord_uuid,
+                    "scanned_bags": 3,
+                    "milled_rice_kg": 95.0
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:04:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 6,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_byproducts".into(),
+                entity_uuid: bp_uuid,
+                operation: "insert".into(),
+                payload: json!({
+                    "run_id": run_uuid,
+                    "kind": "fine_bran",
+                    "product_name_snapshot": "รำละเอียด",
+                    "quantity_kg": 25.0,
+                    "belongs_to_mill": true,
+                    "created_by": "admin"
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:05:00Z".into(),
+            },
+            CloudPullEvent {
+                seq: 7,
+                event_id: Uuid::now_v7().to_string(),
+                entity_table: "custom_milling_pickups".into(),
+                entity_uuid: pk_uuid,
+                operation: "insert".into(),
+                payload: json!({
+                    "order_id": ord_uuid,
+                    "pickup_kg": 95.0,
+                    "pickup_bags": 2,
+                    "receiver_name": "สมชาย",
+                    "created_by": "admin"
+                }),
+                origin_device_id: "cloud".into(),
+                created_at: "2026-12-14T08:06:00Z".into(),
+            },
+        ];
+
+        let touched = apply_pulled_events(&mut conn, &paths.logs_dir, &events, &mill_id).unwrap();
+        assert_eq!(touched.len(), 7);
+
+        let outbox_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(outbox_cnt, 0, "pulled custom milling events must not echo to outbox");
 
         drop(conn);
         let _ = std::fs::remove_dir_all(tmp);

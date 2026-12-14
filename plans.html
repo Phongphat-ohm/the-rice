@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>The Rice — แผนการพัฒนาระบบ Online (Hybrid Offline-First + Cloud Sync)</title>
+  <title>The Rice v2.1 — แผนการพัฒนาระบบฝากสีข้าว (Custom Rice Milling)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -100,7 +100,7 @@
       border-bottom: 1px solid var(--border-soft);
       position: sticky;
       top: 0;
-      z-index: 30;
+      z-index: 40;
     }
 
     .topbar-inner {
@@ -121,16 +121,15 @@
     }
 
     .brand-mark {
-      width: 36px;
-      height: 36px;
-      border-radius: var(--radius-sm);
-      background: var(--ink-primary);
-      color: #fef3c7;
+      width: 40px;
+      height: 40px;
+      border-radius: var(--radius-md);
+      background: var(--accent);
+      color: #ffffff;
       display: grid;
       place-items: center;
       font-weight: 700;
-      font-size: 15px;
-      letter-spacing: -0.02em;
+      font-size: 16px;
       flex-shrink: 0;
     }
 
@@ -138,12 +137,12 @@
       margin: 0;
       font-size: 18px;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      color: var(--ink-primary);
       line-height: 1.25;
     }
 
     .brand-sub {
-      margin: 0;
+      margin: 2px 0 0;
       font-size: 13px;
       color: var(--ink-muted);
     }
@@ -191,28 +190,33 @@
     .btn-danger {
       color: var(--blocked-fg);
       border-color: var(--blocked-border);
-      background: var(--bg-surface);
-    }
-
-    .btn-danger:hover {
       background: var(--blocked-bg);
     }
 
-    /* Main Layout */
+    .btn-danger:hover {
+      background: #fee2e2;
+    }
+
+    .btn-sm {
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+
+    /* Layout Shell */
     .shell {
       max-width: 1360px;
       margin: 0 auto;
-      padding: 24px;
+      padding: 20px 24px 64px;
       display: grid;
-      grid-template-columns: 272px minmax(0, 1fr);
+      grid-template-columns: 290px minmax(0, 1fr);
       gap: 24px;
       align-items: start;
     }
 
-    /* Left Sidebar Rail */
+    /* Sidebar */
     .sidebar {
       position: sticky;
-      top: 78px;
+      top: 84px;
       display: flex;
       flex-direction: column;
       gap: 16px;
@@ -226,14 +230,14 @@
     }
 
     .overall-box {
-      padding: 18px;
+      padding: 16px;
     }
 
     .overall-header {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
 
     .overall-label {
@@ -243,19 +247,18 @@
     }
 
     .overall-pct {
-      font-size: 28px;
+      font-size: 22px;
       font-weight: 700;
-      color: var(--ink-primary);
-      letter-spacing: -0.02em;
+      color: var(--accent);
     }
 
     .progress-track {
       width: 100%;
       height: 10px;
       background: var(--bg-subtle);
-      border: 1px solid var(--border-soft);
       border-radius: 999px;
       overflow: hidden;
+      border: 1px solid var(--border-soft);
     }
 
     .progress-fill {
@@ -277,20 +280,22 @@
     }
 
     .stat-cell {
-      padding: 8px 10px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-subtle);
+      background: var(--bg-page);
       border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
     }
 
     .stat-cell-label {
       font-size: 12px;
       color: var(--ink-muted);
-      display: block;
     }
 
     .stat-cell-val {
-      font-size: 18px;
+      font-size: 15px;
       font-weight: 700;
       color: var(--ink-primary);
     }
@@ -299,19 +304,18 @@
     .stat-cell-val.progress { color: var(--progress-fg); }
     .stat-cell-val.blocked { color: var(--blocked-fg); }
 
-    /* Phase Nav */
     .phase-nav {
       padding: 12px;
     }
 
     .phase-nav-title {
+      margin: 0 0 8px;
+      padding: 0 6px;
       font-size: 12px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--ink-muted);
-      padding: 4px 8px 8px;
-      margin: 0;
     }
 
     .phase-nav-list {
@@ -332,11 +336,10 @@
       padding: 8px 10px;
       cursor: pointer;
       font-family: inherit;
-      color: var(--ink-primary);
       display: flex;
       flex-direction: column;
-      gap: 5px;
-      transition: background-color 0.15s ease, border-color 0.15s ease;
+      gap: 4px;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
     }
 
     .phase-nav-btn:hover {
@@ -353,48 +356,76 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      font-size: 13px;
-      font-weight: 600;
     }
 
     .phase-nav-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
     .phase-nav-pct {
-      font-size: 12px;
+      font-size: 11.5px;
+      font-weight: 700;
       color: var(--ink-muted);
       flex-shrink: 0;
     }
 
     .mini-track {
-      height: 4px;
+      width: 100%;
+      height: 5px;
       background: var(--border-soft);
       border-radius: 999px;
       overflow: hidden;
     }
 
     .mini-fill {
+      display: block;
       height: 100%;
       background: var(--accent);
-      transition: width 0.25s ease;
+      border-radius: 999px;
     }
 
     .mini-fill.complete {
       background: var(--done-fg);
     }
 
-    /* Main Content Column */
+    /* Main Column */
     .main-col {
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 18px;
       min-width: 0;
     }
 
-    /* Architecture & Decisions Accordion */
+    .protocol-banner {
+      padding: 14px 18px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: var(--radius-lg);
+      font-size: 13.5px;
+      color: var(--ink-primary);
+    }
+
+    .protocol-banner strong {
+      color: var(--accent-hover);
+    }
+
+    .protocol-steps {
+      margin: 6px 0 0;
+      padding-left: 20px;
+      color: var(--ink-secondary);
+      font-size: 13px;
+    }
+
+    .protocol-steps li {
+      margin: 2px 0;
+    }
+
+    /* Architecture Collapsible */
     .arch-details {
       background: var(--bg-surface);
       border: 1px solid var(--border-soft);
@@ -404,24 +435,20 @@
     }
 
     .arch-summary {
-      list-style: none;
-      padding: 16px 20px;
+      padding: 14px 18px;
       cursor: pointer;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
       font-weight: 700;
       font-size: 15px;
-      user-select: none;
+      background: #fcfcfb;
+      border-bottom: 1px solid var(--border-soft);
+      list-style: none;
     }
 
     .arch-summary::-webkit-details-marker {
       display: none;
-    }
-
-    .arch-summary:hover {
-      background: var(--bg-subtle);
     }
 
     .arch-summary-hint {
@@ -431,68 +458,69 @@
     }
 
     .arch-body {
-      padding: 0 20px 20px;
-      border-top: 1px solid var(--border-soft);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
 
     .arch-diagram-wrap {
-      margin-top: 16px;
-      padding: 16px;
       background: var(--bg-page);
       border: 1px solid var(--border-soft);
       border-radius: var(--radius-md);
+      padding: 14px;
       overflow-x: auto;
     }
 
     .decision-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
       gap: 10px;
-      margin-top: 16px;
     }
 
-    .decision-item {
-      padding: 12px 14px;
+    .decision-card {
       background: var(--bg-page);
       border: 1px solid var(--border-soft);
       border-radius: var(--radius-md);
+      padding: 10px 12px;
     }
 
-    .decision-k {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      margin-bottom: 2px;
-    }
-
-    .decision-v {
+    .decision-card h3 {
+      margin: 0 0 4px;
       font-size: 13px;
-      color: var(--ink-primary);
+      font-weight: 700;
+      color: var(--accent-hover);
     }
 
-    /* Filter Toolbar */
+    .decision-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Toolbar */
     .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
       background: var(--bg-surface);
       border: 1px solid var(--border-soft);
       border-radius: var(--radius-lg);
-      padding: 14px 16px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
+      padding: 12px 14px;
       box-shadow: var(--shadow-card);
     }
 
     .search-input {
-      flex: 1 1 220px;
+      flex: 1 1 240px;
       min-width: 180px;
       padding: 8px 12px;
       border: 1px solid var(--border-strong);
       border-radius: var(--radius-sm);
       font-family: inherit;
-      font-size: 14px;
+      font-size: 13.5px;
       color: var(--ink-primary);
-      background: var(--bg-surface);
+      background: var(--bg-page);
     }
 
     .filter-select {
@@ -569,7 +597,7 @@
     .phase-meta {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
     }
 
@@ -814,7 +842,6 @@
       transform: translateY(0);
     }
 
-    /* Responsive */
     @media (max-width: 960px) {
       .shell {
         grid-template-columns: 1fr;
@@ -864,10 +891,10 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">TR</div>
+        <div class="brand-mark" aria-hidden="true">CM</div>
         <div>
-          <h1 class="brand-title">The Rice v2.0.0 — แผนการพัฒนาระบบ Online</h1>
-          <p class="brand-sub">Hybrid Offline-First + Cloud Sync (Rust Axum + PostgreSQL) &amp; Web View · อัปเดตล่าสุด v2.0.0 (Phase 0–7 ครบ 60/60 tests)</p>
+          <h1 class="brand-title">The Rice v2.1 — แผนการพัฒนาระบบฝากสีข้าว (Custom Rice Milling)</h1>
+          <p class="brand-sub">รับฝาก + Tag รายถุง + คิว + รอบสี + QR Dual-Mode + สต๊อกฝากสี/ผลพลอยได้ + ความปลอดภัย · Web &amp; Hybrid Desktop</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -917,104 +944,100 @@
     </aside>
 
     <main id="main-content" class="main-col">
-      <div class="panel" role="note" style="padding: 12px 16px; background: var(--accent-soft); border-color: var(--accent-border); font-size: 13px; color: var(--ink-primary);">
-        <strong style="color: var(--accent-hover);">ข้อกำหนดการอัปเดตสถานะ:</strong>
-        ทุกครั้งที่ทำงาน แก้บั๊ก หรือตรวจรับงานเสร็จในแต่ละ Task/Phase ต้องกลับมาอัปเดตสถานะใน <code class="mono">plans.html</code> (<code class="mono">DEFAULT_STATE</code>) ให้ตรงกับสถานะจริงเสมอ (ปัจจุบัน: <strong>v2.0.0</strong> — Phase 0–7 เสร็จสมบูรณ์ 100%, ผ่าน 60/60 automated tests และอัปเดตเอกสารครบทุกไฟล์แล้ว)
-      </div>
+      <section class="protocol-banner" role="note" aria-label="ข้อกำหนดการอัปเดตสถานะในแต่ละ Phase">
+        <strong>ข้อกำหนดการอัปเดตสถานะ (Phase Status Update Protocol — บังคับปฏิบัติทุก Phase):</strong>
+        <ol class="protocol-steps">
+          <li><strong>ก่อนเริ่มทำแต่ละ Phase:</strong> เปลี่ยนสถานะ Task ที่กำลังทำใน <code class="mono">DEFAULT_STATE.statuses</code> ของไฟล์ <code class="mono">plans.html</code> เป็น <code class="mono">"in_progress"</code></li>
+          <li><strong>เมื่อทำเสร็จและผ่าน Gate ของแต่ละ Phase:</strong> ต้องอัปเดตทุก Task ที่เสร็จใน <code class="mono">DEFAULT_STATE.statuses</code> เป็น <code class="mono">"done"</code> พร้อมบันทึกสรุปผลทดสอบ/เลข commit ใน <code class="mono">DEFAULT_STATE.notes</code> และอัปเดตสถานะบรรทัดสรุปด้านล่างให้ตรงความจริงเสมอ</li>
+          <li><strong>ห้ามข้าม Gate:</strong> ต้องรันคำสั่งตรวจรับ (เช่น <code class="mono">cargo test --workspace</code>, <code class="mono">pnpm build</code>, <code class="mono">pnpm build:web</code>) ให้ผ่านก่อนเปลี่ยนสถานะ Phase เป็น <code class="mono">"done"</code></li>
+        </ol>
+        <p style="margin: 8px 0 0; font-size: 12.5px; color: var(--ink-muted);">
+          <strong>สถานะปัจจุบัน:</strong> <strong>Phase 0 – 7 เสร็จสมบูรณ์ครบ 100% (26/26)</strong> — ผ่าน Exit Gate ครบทุกชุด (<code class="mono">cargo test --workspace</code> 79/79, <code class="mono">cargo test -p the-rice-server -- --include-ignored</code> 15/15 บน PG16, <code class="mono">pnpm build</code> + <code class="mono">pnpm build:web</code> 0 TS errors) พร้อมเอกสาร v2.1 ครบถ้วน
+        </p>
+      </section>
 
       <details class="arch-details" open>
         <summary class="arch-summary">
-          <span>สรุปข้อตกลงสถาปัตยกรรมและแผนภาพระบบ (Agreed Architecture)</span>
+          <span>สรุปข้อตกลงสถาปัตยกรรมและขั้นตอนระบบฝากสีข้าว (Agreed Architecture &amp; Workflow)</span>
           <span class="arch-summary-hint">คลิกเพื่อพับ / ขยาย</span>
         </summary>
         <div class="arch-body">
           <div class="arch-diagram-wrap">
-            <svg viewBox="0 0 920 270" width="100%" style="max-width: 920px; height: auto; display: block; margin: 0 auto;" role="img" aria-label="แผนภาพสถาปัตยกรรม Hybrid Offline-First และ Cloud Sync ของ The Rice">
+            <svg viewBox="0 0 940 240" width="100%" style="max-width: 940px; height: auto; display: block; margin: 0 auto;" role="img" aria-label="แผนภาพขั้นตอนระบบฝากสีข้าว The Rice v2.1">
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#57534e" />
                 </marker>
               </defs>
-              <!-- Mill Group -->
-              <rect x="12" y="14" width="290" height="242" rx="10" fill="#ffffff" stroke="#d6d3d1" stroke-width="1.5" />
-              <text x="28" y="38" font-size="13" font-weight="700" fill="#1c1917">โรงสีข้าว (Desktop Tauri v2 — Offline-First)</text>
 
-              <rect x="28" y="54" width="258" height="82" rx="8" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5" />
-              <text x="42" y="76" font-size="13" font-weight="700" fill="#1c1917">เครื่องชั่ง S1 (Station S1)</text>
-              <text x="42" y="96" font-size="11.5" fill="#44403c">Local SQLite + Outbox + Sync Worker</text>
-              <text x="42" y="114" font-size="11" fill="#b45309" font-family="JetBrains Mono, monospace">BUY-S1-256912-0001 / S1-Q001</text>
+              <!-- Step 1: Intake -->
+              <rect x="12" y="18" width="205" height="122" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5" />
+              <text x="26" y="42" font-size="13" font-weight="700" fill="#92400e">1. รับฝาก &amp; ออกคิว</text>
+              <text x="26" y="62" font-size="11.5" fill="#44403c">• ชื่อ+เบอร์โทร (Auto-fill)</text>
+              <text x="26" y="80" font-size="11.5" fill="#44403c">• พันธุ์ข้าว + ถุง + นน.(ไม่บังคับ)</text>
+              <text x="26" y="98" font-size="11.5" fill="#44403c">• พิมพ์ใบฝาก(QR) + Tag รายถุง</text>
+              <text x="26" y="118" font-size="11" font-weight="700" fill="#15803d">+ สต๊อกข้าวเปลือกฝากสี</text>
 
-              <rect x="28" y="152" width="258" height="86" rx="8" fill="#f5f5f4" stroke="#d6d3d1" stroke-width="1.5" />
-              <text x="42" y="174" font-size="13" font-weight="700" fill="#1c1917">เครื่องชั่ง S2 / ห้องบัญชี</text>
-              <text x="42" y="194" font-size="11.5" fill="#44403c">Local SQLite + Outbox + Sync Worker</text>
-              <text x="42" y="212" font-size="11" fill="#57534e" font-family="JetBrains Mono, monospace">BUY-S2-256912-0001 / S2-Q001</text>
+              <!-- Step 2: Milling Run -->
+              <rect x="248" y="18" width="215" height="122" rx="10" fill="#ffffff" stroke="#b45309" stroke-width="1.5" />
+              <text x="262" y="42" font-size="13" font-weight="700" fill="#1c1917">2. รอบสี &amp; สแกน Tag</text>
+              <text x="262" y="62" font-size="11.5" fill="#44403c">• สร้างรอบสี (Milling Run)</text>
+              <text x="262" y="80" font-size="11.5" fill="#44403c">• สแกน Tag ครบทุกถุง (กล้อง/USB)</text>
+              <text x="262" y="98" font-size="11.5" fill="#44403c">• สีแยกเจ้า ป้องกันข้าวปน</text>
+              <text x="262" y="118" font-size="11" font-weight="700" fill="#b91c1c">- ตัดสต๊อกข้าวเปลือกฝากสี</text>
 
-              <!-- Cloud Group -->
-              <rect x="356" y="14" width="296" height="242" rx="10" fill="#ffffff" stroke="#b45309" stroke-width="1.5" />
-              <text x="372" y="38" font-size="13" font-weight="700" fill="#b45309">Managed Cloud PaaS (Railway / Fly.io)</text>
+              <!-- Step 3: Output & By-products -->
+              <rect x="494" y="18" width="215" height="122" rx="10" fill="#ffffff" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="508" y="42" font-size="13" font-weight="700" fill="#1c1917">3. บันทึกผลผลิต &amp; ปิดรอบ</text>
+              <text x="508" y="62" font-size="11.5" fill="#44403c">• จบ 1 ใบ: กรอกแค่จำนวนข้าวสาร</text>
+              <text x="508" y="80" font-size="11.5" fill="#44403c">• ปิดรอบ: รวมข้าวสาร + กรอก</text>
+              <text x="508" y="96" font-size="11.5" fill="#44403c">  รำ/แกลบ/ปลายข้าวเพิ่มเติม</text>
+              <text x="508" y="118" font-size="11" font-weight="700" fill="#15803d">+ ข้าวสารรอรับ / + สต๊อกโรงสี</text>
 
-              <rect x="372" y="54" width="264" height="68" rx="8" fill="#fafaf9" stroke="#d6d3d1" stroke-width="1.5" />
-              <text x="386" y="76" font-size="13" font-weight="700" fill="#1c1917">the-rice-server (Rust Axum)</text>
-              <text x="386" y="96" font-size="11.5" fill="#44403c">JWT Auth · Sync Push/Pull · SSE · REST API</text>
-
-              <rect x="372" y="132" width="264" height="44" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5" />
-              <text x="386" y="159" font-size="12" font-weight="700" fill="#15803d">the-rice-core (Shared Rust Crate)</text>
-
-              <rect x="372" y="186" width="264" height="54" rx="8" fill="#f5f5f4" stroke="#a8a29e" stroke-width="1.5" />
-              <text x="386" y="209" font-size="13" font-weight="700" fill="#1c1917">Managed PostgreSQL</text>
-              <text x="386" y="227" font-size="11.5" fill="#44403c">mill_id · sync_events · Daily Backup / PITR</text>
-
-              <!-- Web View Group -->
-              <rect x="702" y="14" width="206" height="242" rx="10" fill="#ffffff" stroke="#d6d3d1" stroke-width="1.5" />
-              <text x="718" y="38" font-size="13" font-weight="700" fill="#1c1917">Web View (Browser)</text>
-
-              <rect x="718" y="54" width="174" height="108" rx="8" fill="#fafaf9" stroke="#d6d3d1" stroke-width="1.5" />
-              <text x="730" y="76" font-size="12.5" font-weight="700" fill="#1c1917">ผู้บริหาร / บัญชี</text>
-              <text x="730" y="96" font-size="11.5" fill="#44403c">• Read-Only Dashboard</text>
-              <text x="730" y="114" font-size="11.5" fill="#44403c">• รายงาน &amp; กราฟ</text>
-              <text x="730" y="132" font-size="11.5" fill="#44403c">• Export Excel/CSV/PDF</text>
-              <text x="730" y="150" font-size="11" fill="#15803d" font-weight="600">พร้อมเปิดโหมดจัดการข้อมูล</text>
-
-              <rect x="718" y="176" width="174" height="64" rx="8" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5" />
-              <text x="730" y="198" font-size="12" font-weight="700" fill="#92400e">HttpApiTransport</text>
-              <text x="730" y="216" font-size="11" fill="#44403c">แชร์ React UI เดิมผ่าน</text>
-              <text x="730" y="231" font-size="11" fill="#44403c">Capability Flags</text>
+              <!-- Step 4: Pickup -->
+              <rect x="740" y="18" width="188" height="122" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5" />
+              <text x="754" y="42" font-size="13" font-weight="700" fill="#15803d">4. สแกน QR รับข้าว</text>
+              <text x="754" y="62" font-size="11.5" fill="#44403c">• ลูกค้าสแกน → ดูสถานะ PDPA</text>
+              <text x="754" y="80" font-size="11.5" fill="#44403c">• พนง.สแกน → ส่งมอบ/รับเงิน</text>
+              <text x="754" y="98" font-size="11.5" fill="#44403c">• รองรับรับครบ / รับบางส่วน</text>
+              <text x="754" y="118" font-size="11" font-weight="700" fill="#b91c1c">- ตัดสต๊อกข้าวสารรอรับคืน</text>
 
               <!-- Arrows -->
-              <line x1="286" y1="92" x2="368" y2="86" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
-              <line x1="286" y1="184" x2="368" y2="104" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
-              <line x1="636" y1="88" x2="714" y2="88" stroke="#57534e" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+              <line x1="217" y1="79" x2="246" y2="79" stroke="#57534e" stroke-width="1.8" marker-end="url(#arrow)" />
+              <line x1="463" y1="79" x2="492" y2="79" stroke="#57534e" stroke-width="1.8" marker-end="url(#arrow)" />
+              <line x1="709" y1="79" x2="738" y2="79" stroke="#57534e" stroke-width="1.8" marker-end="url(#arrow)" />
 
-              <text x="306" y="76" font-size="10.5" fill="#57534e">Push/Pull</text>
-              <text x="314" y="160" font-size="10.5" fill="#57534e">SSE</text>
-              <text x="652" y="78" font-size="10.5" fill="#57534e">REST/JWT</text>
+              <!-- Bottom Platform Bar -->
+              <rect x="12" y="164" width="916" height="60" rx="10" fill="#f5f5f4" stroke="#d6d3d1" stroke-width="1.5" />
+              <text x="28" y="188" font-size="12.5" font-weight="700" fill="#1c1917">Shared Architecture (The Rice v2.1 Hybrid)</text>
+              <text x="28" y="208" font-size="11.5" fill="#44403c">the-rice-core (Domain Math + RBAC 6 สิทธิ์) · the-rice-server (Axum + PG + SSE + Web Write Mode + Public Status) · src-tauri (SQLite + Outbox Sync) · React 19 UI</text>
             </svg>
           </div>
 
           <div class="decision-grid">
-            <div class="decision-item">
-              <div class="decision-k">โหมดการทำงาน (Q1)</div>
-              <div class="decision-v">Hybrid Offline-First + Cloud Sync (เลือกใช้แบบ Offline ล้วนหรือเปิด Online Sync ได้)</div>
+            <div class="decision-card">
+              <h3>1. ฐานระบบ &amp; แพลตฟอร์ม</h3>
+              <p>ต่อยอดบน <strong>The Rice v2.0.0</strong> รองรับเต็มรูปแบบทั้ง <strong>Web App (Write Mode)</strong> และ <strong>Desktop Tauri (Offline-First + Outbox Sync)</strong> โดยใช้ Core Logic เดียวกัน</p>
             </div>
-            <div class="decision-item">
-              <div class="decision-k">ขอบเขตผู้ใช้งาน (Q2)</div>
-              <div class="decision-v">Single-Mill Multi-Device (1 โรงสีหลายเครื่อง) พร้อมเผื่อ <code class="mono">mill_id</code> สำหรับอนาคต</div>
+            <div class="decision-card">
+              <h3>2. ค่าบริการ &amp; ผลพลอยได้</h3>
+              <p>เลือกได้ต่อใบฝาก: <strong>คิดค่าสีเป็นเงิน</strong> (บาท/กก., บาท/ถุง, เหมา) หรือ <strong>สีฟรีโดยโรงสีเก็บผลพลอยได้</strong> (รำละเอียด/รำหยาบ/ปลายข้าว/แกลบ)</p>
             </div>
-            <div class="decision-item">
-              <div class="decision-k">Backend &amp; Database (Q3)</div>
-              <div class="decision-v">Rust (Axum) + PostgreSQL แชร์ Business Logic ผ่าน <code class="mono">the-rice-core</code></div>
+            <div class="decision-card">
+              <h3>3. Tag รายถุง &amp; Dual-Mode QR</h3>
+              <p>พิมพ์ Tag แยกรายถุง (<code class="mono">CM-...-01/05</code>) กันหยิบสลับ/ลืมถุง และใบฝากมี QR แบบ 2 โหมด: พนักงานสแกนเพื่อส่งมอบ, ลูกค้าสแกนดูสถานะแบบซ่อนเบอร์โทร (PDPA)</p>
             </div>
-            <div class="decision-item">
-              <div class="decision-k">เลขเอกสารข้ามเครื่อง (Q6)</div>
-              <div class="decision-v">Station Code (<code class="mono">BUY-S1-256912-0001</code>, <code class="mono">S1-Q001</code>) + UUIDv7 ไม่ชนกันตอนออฟไลน์</div>
+            <div class="decision-card">
+              <h3>4. สต๊อกแยก Custody vs Mill</h3>
+              <p>แยกสต๊อกฝากสี (ข้าวเปลือกฝากสี / ข้าวสารรอรับคืน) ออกจากสต๊อกซื้อ-ขายโรงสีใน <code class="mono">stock_movements</code> และนำผลพลอยได้โรงสีเข้าสต๊อกโรงสีอัตโนมัติ</p>
             </div>
-            <div class="decision-item">
-              <div class="decision-k">Sync &amp; Conflict Policy (Q7–Q8)</div>
-              <div class="decision-v">Push ทันที + SSE แจ้ง Pull + Polling 30s; Append-only Stock, Ticket State Machine + Conflict Queue, Master LWW</div>
+            <div class="decision-card">
+              <h3>5. รอบสี &amp; การรับข้าว</h3>
+              <p>สีแยกเจ้าไม่ปนกัน จบใบฝากกรอกแค่จำนวนข้าวสาร (กก./ถุง) ปิดรอบกรอกผลผลิตเพิ่มเติมรวม; รับคืนได้ทั้งครบและบางส่วน + Void คืนสต๊อกอัตโนมัติ</p>
             </div>
-            <div class="decision-item">
-              <div class="decision-k">Auth, Web View &amp; Backup (Q9–Q13)</div>
-              <div class="decision-v">Local Argon2 + Cloud JWT/Device Token; Read-Only Web ก่อน (พร้อมขยายจัดการข้อมูล); Managed PG Backup/PITR + Re-sync แทน Local Restore</div>
+            <div class="decision-card">
+              <h3>6. ความปลอดภัย &amp; RBAC</h3>
+              <p>เพิ่ม 6 สิทธิ์เฉพาะ (<code class="mono">custom_milling.*</code>), Role เคาน์เตอร์/หน้าเครื่องสี/Admin, JWT Rotation, Rate Limit, PDPA Masking และ Audit Log ทุก Action</p>
             </div>
           </div>
         </div>
@@ -1034,11 +1057,12 @@
         </select>
         <select id="filter-layer" class="filter-select" aria-label="กรองตามหมวดงาน">
           <option value="all">ทุกหมวดงาน</option>
-          <option value="Backend / Rust">Backend / Rust</option>
+          <option value="Core / Security">Core / Security</option>
           <option value="Database / Sync">Database / Sync</option>
+          <option value="Backend / Rust">Backend / Rust</option>
           <option value="Desktop / Tauri">Desktop / Tauri</option>
           <option value="Web / Frontend">Web / Frontend</option>
-          <option value="Infra / QA">Infra / QA</option>
+          <option value="QA / Docs">QA / Docs</option>
         </select>
         <span class="filter-count num" id="filter-count">แสดง 0 รายการ</span>
       </section>
@@ -1050,342 +1074,287 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const STORAGE_KEY = "therice_online_plan_state_v3";
+    const STORAGE_KEY = "therice_custom_milling_plan_v1";
+    const DEFAULT_STATE_VERSION = "phase-7-done";
 
     const PLAN_PHASES = [
       {
         id: "phase-0",
         code: "Phase 0",
-        title: "Foundation Hardening & Pre-Sync Bug Fixes",
-        goal: "ปิดช่องโหว่และ Technical Debt จาก DNA.md ที่จะทำให้ยอดสต็อก บิล หรือความปลอดภัยเพี้ยนเมื่อใช้งานหลายเครื่อง",
-        gate: "cargo test ผ่านทั้งหมด + ทดสอบเปลี่ยนชื่อสินค้าไม่แยกสต็อก + บิลจ่ายแล้วมี guard ก่อน void",
+        title: "Shared Core Domain, RBAC & Validation (the-rice-core)",
+        goal: "วางโครงสร้างข้อมูล สูตรคำนวณผลผลิต/ค่าสี State Machine ระบบสิทธิ์ 6 รายการ และฟังก์ชันซ่อนเบอร์โทร PDPA ใน Shared Crate เพื่อให้ Web Server และ Desktop ใช้กติกาเดียวกัน 100%",
+        gate: "cargo test -p the-rice-core ผ่านทั้งหมด 100% พร้อม Unit Test ครบทุก State Transition, สูตรคำนวณ, PDPA Masking และ RBAC",
         tasks: [
           {
             id: "0.1",
-            title: "แก้การจัดกลุ่มยอดสต็อกโกดังด้วย product_id",
-            layer: "Database / Sync",
-            desc: "ปรับ get_warehouse_stock_summary จากเดิมที่จัดกลุ่มด้วย product_name_snapshot เป็นการจัดกลุ่มด้วย COALESCE(product_id, product_name_snapshot) เพื่อไม่ให้การเปลี่ยนชื่อสินค้าแยกยอดสต็อกเป็น 2 แถวข้ามเครื่อง",
-            files: ["src-tauri/src/commands/warehouse_cmd.rs", "src-tauri/src/db/migrations.rs"],
-            criteria: "เปลี่ยนชื่อสินค้าใน MasterDataPage แล้วยอดคงเหลือใน WarehousePage ยังรวมเป็นรายการเดียวกัน"
+            title: "ออกแบบโมเดลและ State Machine ระบบฝากสีข้าวใน the-rice-core",
+            layer: "Core / Security",
+            desc: "สร้างไฟล์ custom_milling.rs ใน the-rice-core กำหนด DTO, Enum สถานะใบฝาก (queued → milling → ready → partial_pickup → picked_up | voided), สถานะถุง (waiting → scanned → milled | voided), สถานะรอบสี (open → completed | voided) และฟังก์ชัน validate_transition ป้องกันการข้ามสถานะผิดลำดับ",
+            files: ["crates/the-rice-core/src/custom_milling.rs", "crates/the-rice-core/src/lib.rs"],
+            criteria: "Unit Test ตรวจการเปลี่ยนสถานะที่ถูกต้องและปฏิเสธการเปลี่ยนสถานะผิดกฎ (เช่น picked_up กลับเป็น queued)"
           },
           {
             id: "0.2",
-            title: "เพิ่ม Guard ป้องกันการ Void บิลที่จ่ายเงินแล้วแบบเงียบ",
-            layer: "Backend / Rust",
-            desc: "ปรับ ticket_cmd::void_ticket ให้ตรวจสอบ payment_status == 'paid' — บังคับให้ระบุเหตุผลคืนเงินหรือแยกสถานะ payment_status = 'voided' พร้อมบันทึก audit_logs ชัดเจน",
-            files: ["src-tauri/src/commands/ticket_cmd.rs"],
-            criteria: "ไม่สามารถปล่อยให้บิลที่ status='voided' ค้างค่า payment_status='paid' ในรายงานการเงิน"
+            title: "สร้างเครื่องมือคำนวณค่าบริการฝากสี, % Yield และสรุปผลผลิตรอบสี",
+            layer: "Core / Security",
+            desc: "รองรับ 2 โหมดค่าบริการ (paid: บาท/กก., บาท/ถุง, เหมาจ่าย และ byproduct_exchange: สีฟรีโรงสีเก็บผลพลอยได้), คำนวณน้ำหนักข้าวสารรวม, % Yield เมื่อมีน้ำหนักข้าวเปลือก, ยอดคงเหลือรอรับคืน (รองรับรับบางส่วน) และตรวจสอบตัวเลข finite non-negative",
+            files: ["crates/the-rice-core/src/custom_milling.rs", "src/lib/customMillingCalc.ts"],
+            criteria: "ผลคำนวณใน Rust และ TypeScript preview ตรงกัน 100% ทั้งกรณีระบุน้ำหนักและไม่ระบุน้ำหนักข้าวเปลือก"
           },
           {
             id: "0.3",
-            title: "บังคับระบุ warehouse_id เมื่อปิดบิลตรง (Direct Completion)",
-            layer: "Backend / Rust",
-            desc: "บังคับตรวจ warehouse_id.is_some() ใน complete_ticket กรณี ticket_id: None ให้สอดคล้องกับ save_pending_ticket เพื่อไม่ให้เกิดบิลสำเร็จที่ไม่ลงบัญชี stock_movements",
-            files: ["src-tauri/src/commands/ticket_cmd.rs"],
-            criteria: "complete_ticket ที่ไม่ส่ง warehouse_id ถูกปฏิเสธด้วย Validation Error และมี Unit Test ยืนยัน"
+            title: "เพิ่มสิทธิ์ RBAC 6 รายการ (custom_milling.*) และ Role Presets",
+            layer: "Core / Security",
+            desc: "ลงทะเบียน custom_milling.view, custom_milling.intake, custom_milling.mill, custom_milling.pickup, custom_milling.void, custom_milling.report ใน PERMISSIONS พร้อมนิยาม Role มาตรฐาน counter_staff และ miller_staff รวมถึงอัปเดต src/lib/permissions.ts ให้ตรงกัน",
+            files: ["crates/the-rice-core/src/auth.rs", "src/lib/permissions.ts"],
+            criteria: "validate_permission_keys ผ่านทุกสิทธิ์ใหม่ และ ensure_not_escalating ยังทำงานถูกต้องครบถ้วน"
           },
           {
             id: "0.4",
-            title: "ล็อกสิทธิ์ get_settings และบังคับ must_change_password ฝั่ง Backend",
-            layer: "Backend / Rust",
-            desc: "แยก get_public_branding (คืนเฉพาะชื่อโรงสีสำหรับหน้า Login) ออกจาก get_settings (require_auth) เพื่อไม่ให้เปิดเผย mill_tax_id และ path บนเครื่องก่อนล็อกอิน พร้อมตรวจ must_change_password ใน require_auth",
-            files: ["src-tauri/src/commands/system_cmd.rs", "src-tauri/src/security/auth.rs", "src/App.tsx"],
-            criteria: "เรียก get_settings ก่อนล็อกอินไม่ได้ และผู้ใช้ที่ถูกรีเซ็ตรหัสผ่านต้องเปลี่ยนรหัสก่อนเรียกคำสั่งอื่น"
-          },
-          {
-            id: "0.5",
-            title: "ปรับ Query ช่วงวันที่ให้ใช้ Index และเพิ่ม Pagination",
-            layer: "Database / Sync",
-            desc: "เปลี่ยน substr(created_at, 1, 10) ใน ticket_cmd.rs และ report_cmd.rs เป็นเงื่อนไขช่วง RFC3339 (created_at >= ? AND created_at < ?) เพื่อให้ใช้ idx_tickets_type_date ได้จริง และเพิ่ม offset/cursor แทนการตัดที่ 5,000 แถว",
-            files: ["src-tauri/src/commands/ticket_cmd.rs", "src-tauri/src/commands/report_cmd.rs", "src/pages/ReportsPage.tsx"],
-            criteria: "EXPLAIN QUERY PLAN ใช้ idx_tickets_type_date และ Export รายงานเตือนหรือดึงครบเมื่อข้อมูลเกิน 5,000 แถว"
-          },
-          {
-            id: "0.6",
-            title: "ปรับเลขเวอร์ชันให้ตรงกันและแก้ open_file_in_os ข้าม OS",
-            layer: "Desktop / Tauri",
-            desc: "ปรับ version ใน package.json, Cargo.toml และ tauri.conf.json ให้ตรงกันเป็นชุดเดียว และจำกัดขอบเขต open_file_in_os ให้อยู่เฉพาะใน exports_dir พร้อมรองรับ macOS/Linux หรือใช้ tauri-plugin-opener",
-            files: ["package.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json", "src-tauri/src/commands/system_cmd.rs"],
-            criteria: "เลขเวอร์ชันตรงกันทุกไฟล์ และ open_file_in_os ปฏิเสธ path นอก exports_dir"
+            title: "เพิ่ม PDPA Phone Masking, รหัส Tag รายถุง และ Sync Rules",
+            layer: "Core / Security",
+            desc: "สร้าง helper ซ่อนเบอร์โทรลูกค้า (เช่น 081-234-5678 → 081-XXX-5678), รูปแบบรหัสใบฝาก/ถุง (CM-S1-256912-0001 / -01/05), โครงสร้าง Payload QR (Dual-Mode URL + CMBAG Tag) และเพิ่มตารางใหม่เข้า sync_rules.rs",
+            files: ["crates/the-rice-core/src/custom_milling.rs", "crates/the-rice-core/src/sync_rules.rs"],
+            criteria: "Unit Test ผ่านครบทุกกรณีเบอร์โทรสั้น/ยาว, แยกพาร์ส QR ทั้งแบบ URL และ CMBAG ได้แม่นยำ"
           }
         ]
       },
       {
         id: "phase-1",
         code: "Phase 1",
-        title: "Shared Core Extraction (the-rice-core Cargo Workspace)",
-        goal: "แยก Business Logic และความปลอดภัยจาก src-tauri ออกเป็น Shared Rust Crate เพื่อให้ Offline Desktop กับ Online Server ใช้สูตรคำนวณเดียวกัน 100%",
-        gate: "cargo test --workspace ผ่านทั้งหมด และแอป Tauri เดิมทำงานได้เหมือนเดิมทุกหน้าจอ",
+        title: "Database Schema & Custody Stock Architecture (PostgreSQL + SQLite)",
+        goal: "ออกแบบและสร้าง Migration แบบ Additive Non-Destructive ครบ 7 ตารางสำหรับระบบฝากสีข้าว พร้อมแยก Custody Stock (ข้าวของลูกค้า) ออกจาก Mill Stock (ของโรงสี) ใน stock_movements",
+        gate: "SQLite migration และ PostgreSQL 0003_custom_milling.sql รันผ่านสะอาด, PRAGMA foreign_key_check ผ่าน, ฐานข้อมูลเก่า restore ได้ปกติ",
         tasks: [
           {
             id: "1.1",
-            title: "แปลงโครงสร้าง Rust เป็น Cargo Workspace",
-            layer: "Backend / Rust",
-            desc: "สร้าง Workspace Cargo.toml ที่ root หรือ src-tauri เพื่อจัดการ 3 crates: crates/the-rice-core, crates/the-rice-server และ src-tauri",
-            files: ["Cargo.toml", "crates/the-rice-core/Cargo.toml", "src-tauri/Cargo.toml"],
-            criteria: "รัน cargo check --workspace และ pnpm tauri build ผ่านโดยไม่มี warning ร้ายแรง"
+            title: "สร้าง PostgreSQL Migration 0003_custom_milling.sql",
+            layer: "Database / Sync",
+            desc: "เพิ่มตาราง custom_milling_customers, custom_milling_orders (มี public_token แบบ unique high-entropy), custom_milling_bags, custom_milling_runs, custom_milling_run_orders, custom_milling_byproducts, custom_milling_pickups พร้อมคอลัมน์ mill_id, uuid, sync_version, updated_at, Indexes ตามวันที่/สถานะ/เบอร์โทร และขยาย warehouses ด้วย warehouse_kind ('mill' | 'custody')",
+            files: ["crates/the-rice-server/migrations/0003_custom_milling.sql"],
+            criteria: "sqlx migrate run บน PostgreSQL 16 ผ่านโดยไม่มี Error และ Index ถูกใช้งานเมื่อ query คิว/เบอร์โทร/public_token"
           },
           {
             id: "1.2",
-            title: "ย้าย Calculator, Auth/RBAC, DTOs และ AppError เข้า the-rice-core",
-            layer: "Backend / Rust",
-            desc: "ย้าย domain/calculator.rs, security/auth.rs (Argon2 + RBAC helpers), Ticket State Machine rules, Validation helpers และ Request/Response DTOs เข้า the-rice-core โดยไม่ผูกกับ Tauri หรือ rusqlite",
-            files: ["crates/the-rice-core/src/calculator.rs", "crates/the-rice-core/src/auth.rs", "crates/the-rice-core/src/models.rs", "crates/the-rice-core/src/error.rs"],
-            criteria: "src-tauri เรียกใช้ the_rice_core::* แทนโค้ดซ้ำเดิม และไม่มี dependency ของ tauri ใน the-rice-core"
+            title: "สร้าง SQLite Additive Migration ใน src-tauri ให้ Schema ตรงกับ Cloud 100%",
+            layer: "Database / Sync",
+            desc: "เพิ่ม CREATE TABLE IF NOT EXISTS สำหรับทั้ง 7 ตาราง และ PRAGMA table_info guard สำหรับ warehouses.warehouse_kind ใน src-tauri/src/db/migrations.rs พร้อมสร้าง Default Custody Warehouse ('คลังรับฝากสีข้าว') อัตโนมัติเมื่อยังไม่มี",
+            files: ["src-tauri/src/db/migrations.rs"],
+            criteria: "เปิดแอปบนฐานข้อมูลเดิม (.db v2.0.0) แล้วอัปเกรดขึ้น v2.1 โดยข้อมูลเก่าไม่หายและมีคลังฝากสีพร้อมใช้งาน"
           },
           {
             id: "1.3",
-            title: "สร้างชุด Unit Test ครอบคลุม Domain Invariants ใน the-rice-core",
-            layer: "Infra / QA",
-            desc: "เพิ่ม Test สำหรับการคำนวณทุกโหมด (percent/kg, kg/ton, flat/per_ton, whole_baht/two_decimals), State Machine ของ weigh_tickets (pending_out -> completed -> voided) และ Conflict detection rules",
-            files: ["crates/the-rice-core/src/calculator.rs", "crates/the-rice-core/src/sync_rules.rs"],
-            criteria: "cargo test -p the-rice-core ผ่านครบทุกกรณีและครอบคลุม edge cases ของ Hybrid Conflict Policy"
+            title: "แยกการแสดงผลและสรุปยอด Custody Stock vs Mill Stock",
+            layer: "Database / Sync",
+            desc: "ปรับ query สรุปสต๊อกคลังให้รองรับตัวกรอง warehouse_kind (สต๊อกโรงสี / สต๊อกรับฝากสี / ทั้งหมด) เพื่อให้ข้าวของลูกค้าที่ฝากสีไม่ไปปนกับมูลค่าสต๊อกซื้อ-ขายของโรงสี",
+            files: ["src-tauri/src/commands/warehouse_cmd.rs", "crates/the-rice-server/src/routes/master.rs"],
+            criteria: "ยอดสต๊อกรับฝากสีและยอดสต๊อกโรงสีแสดงแยกชัดเจนในรายงานคลังและไม่กระทบการคำนวณสต๊อกเดิม"
           }
         ]
       },
       {
         id: "phase-2",
         code: "Phase 2",
-        title: "Sync-Ready Data Model & Station-Scoped Sequences",
-        goal: "อัปเกรด Schema ทั้ง SQLite และ PostgreSQL ให้รองรับ UUIDv7, mill_id, Station Code และ Transactional Outbox โดยไม่ทำลายฐานข้อมูลเดิม",
-        gate: "เปิดฐานข้อมูล therice.db เก่าได้แบบ Non-destructive + รัน PostgreSQL migrations ผ่านสมบูรณ์",
+        title: "Cloud Backend REST API, Public QR Status & Security (the-rice-server)",
+        goal: "สร้าง REST API ครบทุกขั้นตอนระบบฝากสีบน Axum + PostgreSQL พร้อม Atomic Stock Ledger, Audit Log, SSE Real-Time, เปิด Web Write Mode และ Endpoint เช็คสถานะผ่าน QR ที่ปลอดภัยตามหลัก PDPA",
+        gate: "cargo test -p the-rice-server -- --include-ignored ผ่านทั้งหมด (ครอบคลุม Intake → Scan → Mill → Close Run → Partial/Full Pickup → Void → Public QR)",
         tasks: [
           {
             id: "2.1",
-            title: "เพิ่ม Sync Metadata Columns ใน SQLite แบบ Non-destructive",
-            layer: "Database / Sync",
-            desc: "เพิ่มคอลัมน์ uuid (UUIDv7 UNIQUE), mill_id, version (INTEGER DEFAULT 1), updated_at, deleted_at, synced_at, origin_device_id ในตารางหลักทั้ง 11 ตารางผ่าน ALTER TABLE guard พร้อม backfill UUID ให้แถวเดิม",
-            files: ["src-tauri/src/db/migrations.rs"],
-            criteria: "เปิด therice.db เวอร์ชันเก่าแล้วข้อมูลเดิมอยู่ครบทุกแถวและได้รับ UUIDv7 อัตโนมัติ"
+            title: "สร้าง API ลูกค้าฝากสี, รับฝากออกคิว และพิมพ์ข้อมูล Tag รายถุง",
+            layer: "Backend / Rust",
+            desc: "เพิ่ม GET /api/v1/custom-milling/customers (ค้นหา Auto-fill จากเบอร์/ชื่อ), POST /api/v1/custom-milling/orders (สร้างใบฝาก + รหัสคิว + ถุงย่อย N ถุง + public_token + เพิ่มสต๊อกข้าวเปลือกฝากสีแบบ Atomic + Audit Log) และ GET /api/v1/custom-milling/orders (กรองสถานะ/วันที่/ค้นหา)",
+            files: ["crates/the-rice-server/src/routes/custom_milling.rs", "crates/the-rice-server/src/routes/mod.rs"],
+            criteria: "สร้างใบฝาก 5 ถุงแล้วได้ bag tags 01/05 ถึง 05/05, สต๊อกฝากสีเพิ่มตามจริง และ broadcast SSE ทันที"
           },
           {
             id: "2.2",
-            title: "สร้างตาราง device_config, sync_outbox และ sync_conflicts ใน SQLite",
-            layer: "Database / Sync",
-            desc: "เพิ่มตาราง device_config (เก็บ mode, server_url, mill_id, station_code, device_id, tokens, last_pulled_cursor), sync_outbox (เก็บ event รอส่งขึ้น Cloud) และ sync_conflicts (เก็บรายการขัดแย้งให้ Admin ตัดสินใจ)",
-            files: ["src-tauri/src/db/migrations.rs", "src-tauri/src/db/mod.rs"],
-            criteria: "ตารางใหม่ถูกสร้างอัตโนมัติพร้อม Index สำหรับ query outbox ที่ยังไม่ถูกส่ง"
+            title: "สร้าง API รอบสีข้าว, สแกน Tag ถุงข้าว, กรอกข้าวสาร และปิดรอบผลพลอยได้",
+            layer: "Backend / Rust",
+            desc: "เพิ่ม POST /runs (สร้างรอบสี), POST /runs/:id/scan-bag (ตรวจรหัส Tag กันสแกนซ้ำ/กันผิดสถานะ + ตัดสต๊อกข้าวเปลือกฝากสีเมื่อเริ่มสี), POST /runs/:id/orders/:order_id/complete (กรอกแค่จำนวนข้าวสาร → เพิ่มสต๊อกข้าวสารรอรับคืน + อัปเดตสถานะเป็น ready) และ POST /runs/:id/close (สรุปข้าวสารรวม + บันทึกผลผลิตเพิ่มเติมเข้าสต๊อกโรงสี)",
+            files: ["crates/the-rice-server/src/routes/custom_milling.rs"],
+            criteria: "สแกนถุงซ้ำถูกปฏิเสธ, จบใบฝากกรอกแค่ข้าวสารได้ทันที, ปิดรอบแล้วผลพลอยได้ของโรงสีเข้าคลังโรงสีอัตโนมัติ"
           },
           {
             id: "2.3",
-            title: "อัปเกรด doc_sequences & queue_sequences ให้รองรับ Station Code",
-            layer: "Database / Sync",
-            desc: "ปรับรูปแบบเลขบิล/คิวเมื่อเปิดโหมด Online Sync เป็น BUY-S1-256912-0001 และ S1-Q001 (แยก counter ตาม station_code) ขณะที่โหมด Offline ล้วนยังคงรูปแบบเดิม BUY-256912-0001 / Q001 และ find_pending_by_code รองรับการค้นหาทั้ง '1' และ 'S1-Q001'",
-            files: ["src-tauri/src/db/mod.rs", "src-tauri/src/commands/ticket_cmd.rs"],
-            criteria: "เครื่อง S1 และ S2 ชั่งออฟไลน์พร้อมกันได้เลขไม่ซ้ำกัน 100% และค้นหาคิวผ่านบาร์โค้ด/คีย์ลัดได้เหมือนเดิม"
+            title: "สร้าง API สแกน QR รับข้าว (ครบ/บางส่วน), รับชำระค่าสี และ Void คืนสต๊อก",
+            layer: "Backend / Rust",
+            desc: "เพิ่ม GET /orders/by-qr/:code (สำหรับพนักงานสแกนใบฝาก), POST /orders/:id/pickup (รองรับรับบางส่วน/รับครบ + บันทึกผู้รับ + ตัดสต๊อกข้าวสารรอรับคืน + ชำระค่าสีกรณี paid) และ POST /orders/:id/void, POST /runs/:id/void (ต้องมีสิทธิ์ custom_milling.void + ระบุเหตุผล + ตีกลับ stock_movements ทุกขา)",
+            files: ["crates/the-rice-server/src/routes/custom_milling.rs"],
+            criteria: "รับข้าวบางส่วนแล้วยอดคงเหลือลดถูกต้อง, Void แล้วสต๊อกกลับเป็น 0 สุทธิและบันทึก audit_logs ครบ"
           },
           {
             id: "2.4",
-            title: "ออกแบบและเขียน PostgreSQL Schema (sqlx Migrations)",
-            layer: "Database / Sync",
-            desc: "สร้างไฟล์ SQL migration ฝั่ง PostgreSQL สำหรับตารางธุรกิจทั้ง 11 ตาราง (คีย์หลัก uuid + mill_id) ร่วมกับตาราง mills, devices, refresh_tokens และ sync_events (seq BIGSERIAL เป็น cursor กลางสำหรับการ Pull)",
-            files: ["crates/the-rice-server/migrations/0001_init.sql"],
-            criteria: "sqlx migrate run ผ่านบน PostgreSQL 16+ พร้อม Composite Indexes ที่นำด้วย mill_id"
+            title: "สร้าง Public QR Status API (ไม่ใช้ Auth) ที่ปลอดภัยพร้อม Rate Limit & PDPA",
+            layer: "Core / Security",
+            desc: "เพิ่ม GET /api/v1/public/custom-milling/status/:public_token คืนเฉพาะข้อมูลที่ลูกค้าควรเห็น (ชื่อโรงสี, เลขคิว, ชื่อลูกค้า, เบอร์โทรแบบ Masked, พันธุ์ข้าว, สถานะ Timeline, จำนวนข้าวสารพร้อมรับ, ค่าบริการ) พร้อม IP Rate Limiter เฉพาะทาง และไม่เปิดเผย internal ID/ต้นทุน",
+            files: ["crates/the-rice-server/src/routes/custom_milling.rs", "crates/the-rice-server/src/lib.rs"],
+            criteria: "เรียกด้วย token ไม่ถูกต้องคืน 404, เรียกถี่เกินกำหนดติด 429, ไม่มีเบอร์โทรเต็มหลุดใน JSON response"
+          },
+          {
+            id: "2.5",
+            title: "สร้าง API รายงานฝากสีข้าว และเปิดรองรับ WEB_WRITE_ENABLED=true บนเว็บ",
+            layer: "Backend / Rust",
+            desc: "เพิ่ม GET /api/v1/custom-milling/reports (สรุปรายวัน/ช่วงเวลา, % Yield เฉลี่ย, ผลพลอยได้รวม, รายได้ค่าสี, รายงานคงค้างรอสี/รอรับคืน, ประสิทธิภาพรอบสี) และปรับ config/web capabilities ให้รองรับการเปิดโหมดเขียนข้อมูลบนหน้าเว็บอย่างปลอดภัย",
+            files: ["crates/the-rice-server/src/routes/custom_milling.rs", "crates/the-rice-server/src/routes/health.rs", "crates/the-rice-server/src/config.rs"],
+            criteria: "รายงานคำนวณตรงกับข้อมูลจริงในฐานข้อมูล และผ่าน Integration Tests ครบทุก Endpoint บน PostgreSQL"
           }
         ]
       },
       {
         id: "phase-3",
         code: "Phase 3",
-        title: "Online Backend API Server (Rust Axum + PostgreSQL)",
-        goal: "พัฒนา Cloud Server กลางสำหรับยืนยันตัวตน, ลงทะเบียนเครื่องชั่ง, รับ-ส่งข้อมูล Sync แบบ Idempotent, แจ้งเตือน Real-time ผ่าน SSE และให้บริการ REST API สำหรับ Web View",
-        gate: "API Integration Tests บน PostgreSQL ผ่านครบทั้ง Auth, Push/Pull, Conflict Queue, SSE และ REST Read API",
+        title: "Desktop Offline-First Commands & Hybrid Sync (src-tauri)",
+        goal: "ให้แอป Desktop (Tauri + SQLite) ทำงานระบบฝากสีข้าวได้ 100% แม้ออฟไลน์ และซิงค์ข้อมูล 7 ตารางใหม่ขึ้น Cloud/Web แบบ Real-Time ผ่าน Outbox และ Sync Engine",
+        gate: "cargo test -p the-rice ผ่านทั้งหมด พร้อมทดสอบ Outbox Rollback และ Sync Push/Pull ครบทั้ง 7 ตารางใหม่",
         tasks: [
           {
             id: "3.1",
-            title: "วางโครงสร้าง Axum HTTP Server, DB Pool, Tracing และ Middleware",
-            layer: "Backend / Rust",
-            desc: "สร้าง crates/the-rice-server ด้วย Axum, sqlx (Postgres), tower-http (CORS, compression, trace), rate limiting, graceful shutdown และ endpoint GET /health",
-            files: ["crates/the-rice-server/Cargo.toml", "crates/the-rice-server/src/main.rs", "crates/the-rice-server/src/state.rs"],
-            criteria: "Server รันขึ้นได้ด้วย ENV DATABASE_URL + JWT_SECRET และตอบกลับ /health พร้อมตรวจ DB connection"
+            title: "สร้าง Tauri Commands ระบบฝากสีข้าวครบทุก Operation (custom_milling_cmd.rs)",
+            layer: "Desktop / Tauri",
+            desc: "สร้างคำสั่ง IPC ฝั่ง SQLite (search_cm_customers, create_cm_order, list_cm_orders, get_cm_order_by_qr, create_cm_run, scan_cm_bag, complete_cm_run_order, close_cm_run, record_cm_pickup, void_cm_order, void_cm_run, get_cm_reports) พร้อม enforce require_permission, with_transaction, Custody/Mill stock_movements และ write_audit_log",
+            files: ["src-tauri/src/commands/custom_milling_cmd.rs", "src-tauri/src/commands/mod.rs", "src-tauri/src/lib.rs"],
+            criteria: "ทุกคำสั่ง IPC ลงทะเบียนครบและมี Unit Test ทดสอบ Flow รับฝาก → สี → ปิดรอบ → รับคืน → Void"
           },
           {
             id: "3.2",
-            title: "สร้างระบบ Cloud Auth, JWT Refresh Token และ Device Registration",
-            layer: "Backend / Rust",
-            desc: "สร้าง /api/v1/auth/login (ตรวจ Argon2 ผ่าน the-rice-core), /refresh (rotating refresh token), /logout และ /api/v1/devices/register (ผูก device_id กับ station_code เช่น S1, S2 ห้ามซ้ำในโรงสีเดียวกัน)",
-            files: ["crates/the-rice-server/src/routes/auth.rs", "crates/the-rice-server/src/middleware/auth.rs"],
-            criteria: "ออก JWT ที่มี mill_id, user_id, role, device_id ได้ถูกต้อง และปฏิเสธ station_code ซ้ำ"
-          },
-          {
-            id: "3.3",
-            title: "สร้าง Sync Push/Pull API ตาม Hybrid Conflict Policy",
+            title: "เชื่อม Transactional Outbox และ Sync Engine (Push/Pull/Apply) สำหรับ 7 ตารางใหม่",
             layer: "Database / Sync",
-            desc: "สร้าง POST /api/v1/sync/push (รับ batch จาก outbox แบบ Idempotent ด้วย event_id/uuid): stock_movements & audit_logs ใช้ Append-only; weigh_tickets ตรวจ State Machine และส่ง conflict กลับหากขัดแย้ง (เช่น paid vs voided); Master Data ใช้ LWW พร้อมบันทึก sync_events และสร้าง GET /api/v1/sync/pull?cursor=<seq>",
-            files: ["crates/the-rice-server/src/routes/sync.rs", "crates/the-rice-server/src/services/sync_engine.rs"],
-            criteria: "ส่ง batch เดิมซ้ำไม่สร้างข้อมูลเบิ้ล, ตรวจจับ conflict ได้แม่นยำ และ pull คืน delta เรียงตาม seq"
-          },
-          {
-            id: "3.4",
-            title: "สร้าง Real-Time Notification Stream (SSE / WebSocket)",
-            layer: "Backend / Rust",
-            desc: "สร้าง GET /api/v1/sync/stream (SSE พร้อม JWT auth + heartbeat) ใช้ tokio::sync::broadcast แยก channel ตาม mill_id เพื่อส่งสัญญาณ { latest_seq, origin_device_id } ให้เครื่องอื่น Pull ข้อมูลทันที",
-            files: ["crates/the-rice-server/src/routes/stream.rs"],
-            criteria: "เมื่อเครื่อง S1 Push บิลสำเร็จ เครื่อง S2 ได้รับ SSE event ภายใน < 1 วินาที"
-          },
-          {
-            id: "3.5",
-            title: "สร้าง Direct REST API สำหรับ Web View และอนาคต Full Web Management",
-            layer: "Backend / Rust",
-            desc: "สร้าง endpoints ฝั่ง Read (/api/v1/dashboard, /reports, /tickets, /warehouses, /master, /settings) และเตรียมโครงสร้าง Write/Conflict endpoints (/api/v1/conflicts/:id/resolve, /payments, /master) โดยใช้ the-rice-core เดียวกัน",
-            files: ["crates/the-rice-server/src/routes/reports.rs", "crates/the-rice-server/src/routes/tickets.rs", "crates/the-rice-server/src/routes/master.rs"],
-            criteria: "Web View เรียกดู Dashboard, รายงาน, บิล และสต็อกได้ตรงกับ Desktop พร้อมตรวจสิทธิ์ RBAC ทุก endpoint"
+            desc: "เพิ่มการบันทึก outbox ในทุกคำสั่งเขียนของ custom_milling_cmd.rs และอัปเดต sync_engine.rs (Server) + src-tauri/src/sync/apply.rs (Desktop) ให้รองรับการ Push/Pull ตาราง custom_milling_* แบบ Idempotent พร้อม Conflict Policy",
+            files: ["src-tauri/src/db/outbox.rs", "src-tauri/src/sync/apply.rs", "crates/the-rice-server/src/services/sync_engine.rs"],
+            criteria: "สร้างใบฝากบน Desktop ออฟไลน์แล้วต่อเน็ต → ข้อมูลและ Tag ถุงข้าวซิงค์ขึ้น Web ให้สแกนหน้าเครื่องสีได้ทันที"
           }
         ]
       },
       {
         id: "phase-4",
         code: "Phase 4",
-        title: "Desktop Hybrid Sync Engine & Online Mode UI (Tauri + React)",
-        goal: "ทำให้แอป Desktop Tauri ทำงานแบบ Offline-First ได้ลื่นไหลเหมือนเดิม แต่ Sync ข้อมูลกับ Cloud อัตโนมัติเมื่อเปิดโหมด Online พร้อม UI จัดการ Conflict และความปลอดภัยของ Backup",
-        gate: "ทดสอบ 2 เครื่องชั่งออฟไลน์พร้อมกันแล้วต่อเน็ต ข้อมูลครบตรงกันทั้ง 2 เครื่องและ UI อัปเดตอัตโนมัติ",
+        title: "Frontend Transport, QR Scanner & Printing Engine (src/lib & src/components)",
+        goal: "เตรียม Transport Layer (Web + Tauri), Component สแกน QR ที่รองรับทั้งกล้องมือถือและเครื่องสแกน USB รวมถึงระบบพิมพ์ใบฝากสีและ Tag ติดถุงข้าวความร้อน/A4",
+        gate: "tsc && pnpm build && pnpm build:web ผ่าน, ทดสอบสแกน QR ด้วยกล้อง/USB และสร้าง PDF ใบฝาก + Tag รายถุงภาษาไทยได้ชัดเจน",
         tasks: [
           {
             id: "4.1",
-            title: "เชื่อม Transactional Outbox Hook เข้ากับทุกคำสั่งเขียนใน SQLite",
-            layer: "Database / Sync",
-            desc: "ปรับคำสั่งเขียนข้อมูลทั้งหมด (ticket, warehouse, master, auth, settings) ให้บันทึก sync_outbox ใน Transaction เดียวกับข้อมูลจริง (Atomic) เมื่อ device_config.mode == 'online'",
-            files: ["src-tauri/src/db/mod.rs", "src-tauri/src/commands/ticket_cmd.rs", "src-tauri/src/commands/warehouse_cmd.rs", "src-tauri/src/commands/master_cmd.rs"],
-            criteria: "หาก Transaction Rollback จะไม่มีขยะค้างใน sync_outbox และถ้า Commit สำเร็จจะมี event รอส่งทันที"
+            title: "เพิ่ม TypeScript Models และ API Transport (HttpApiTransport + TauriIpcTransport)",
+            layer: "Web / Frontend",
+            desc: "เพิ่ม Interface ใน src/types/models.ts, Method ใน ApiTransport, HttpApiTransport (เรียก /api/v1/custom-milling/* และ /api/v1/public/custom-milling/*) และ TauriIpcTransport พร้อมเพิ่ม Tab ระบบฝากสีข้าวใน supportedTabs และ Sidebar",
+            files: ["src/types/models.ts", "src/lib/transport/types.ts", "src/lib/transport/httpTransport.ts", "src/lib/transport/tauriTransport.ts", "src/lib/api.ts"],
+            criteria: "เรียก API ระบบฝากสีได้เหมือนกันทั้งบนโหมด Web และ Desktop โดย TypeScript compile ผ่าน 0 error"
           },
           {
             id: "4.2",
-            title: "สร้าง Background Sync Worker (Immediate Push + SSE + 30s Fallback)",
-            layer: "Desktop / Tauri",
-            desc: "สร้าง Tokio background task ใน src-tauri/src/sync/ ที่รอสัญญาณจาก Outbox เพื่อ Push ทันที, เชื่อมต่อ SSE เพื่อ Pull ทันทีเมื่อเครื่องอื่นอัปเดต, มี Fallback Polling ทุก 30 วินาที, Exponential Backoff ตอนเน็ตหลุด และ emit Tauri events (sync:status, sync:data_updated, sync:conflict) ไปยัง React",
-            files: ["src-tauri/src/sync/mod.rs", "src-tauri/src/sync/worker.rs", "src-tauri/src/lib.rs"],
-            criteria: "ดึงสายแลนออกแล้วชั่งบิลได้ปกติ พอเสียบกลับระบบ Push อัตโนมัติและหน้า TradePage/Dashboard ของอีกเครื่องรีเฟรชเอง"
+            title: "สร้าง Component สแกน QR/Barcode แบบ Dual-Input (กล้องเว็บ + USB Scanner)",
+            layer: "Web / Frontend",
+            desc: "สร้าง src/components/QrScannerModal.tsx และ hook จับ USB Keyboard-Wedge Scanner (รับ Enter อัตโนมัติ) ควบคู่กับสแกนผ่านกล้องเว็บเบราว์เซอร์ (รองรับมือถือ/แท็บเล็ต + เสียง Beep แยกสำเร็จ/ซ้ำ/ผิดพลาด + ป้องกันการสแกนซ้ำใน 1.5 วินาที)",
+            files: ["src/components/QrScannerModal.tsx", "src/hooks/useBarcodeScanner.ts", "package.json"],
+            criteria: "สแกนรหัสผ่านกล้องมือถือหรือยิง USB Scanner แล้วอ่านค่า CMBAG และ URL ใบฝากได้แม่นยำ"
           },
           {
             id: "4.3",
-            title: "สร้างหน้าเลือกโหมด Offline / Online Sync และตั้งค่า Station Code",
+            title: "สร้างเครื่องมือพิมพ์ใบฝากสี (Dual-Mode QR) และ Tag ติดถุงข้าวรายถุง",
             layer: "Web / Frontend",
-            desc: "อัปเดต SetupWizardPage (เพิ่มตัวเลือก Offline ล้วน vs เชื่อมต่อ Online Sync) และหน้า SettingsPage (ตั้งค่า Server URL, Station Code, สถานะอุปกรณ์, ปุ่ม Sync Now และสลับโหมด)",
-            files: ["src/pages/SetupWizardPage.tsx", "src/pages/SettingsPage.tsx", "src/lib/api.ts"],
-            criteria: "ผู้ใช้เลือกเปิดโหมด Online จากหน้า Setup หรือ Settings ได้โดยไม่ต้องแก้ไฟล์คอนฟิกเอง"
-          },
-          {
-            id: "4.4",
-            title: "เพิ่ม Sync Status Indicator และหน้า Conflict Resolution Queue",
-            layer: "Web / Frontend",
-            desc: "เพิ่มตัวบอกสถานะ Sync (ออนไลน์ / กำลังซิงค์ / ออฟไลน์ + จำนวนรายการค้างส่ง) ที่ TitleBar/Sidebar และเพิ่มแท็บ Conflict Queue ใน SettingsPage (เฉพาะ Admin) ให้ดูรายละเอียดความขัดแย้งและเลือกตัดสินใจได้",
-            files: ["src/components/TitleBar.tsx", "src/App.tsx", "src/pages/SettingsPage.tsx"],
-            criteria: "ผู้ใช้เห็นสถานะเน็ตและจำนวนบิลค้างส่งชัดเจนตลอดเวลา และ Admin กดแก้ Conflict แล้วอัปเดตทั้ง 2 ฝั่ง"
-          },
-          {
-            id: "4.5",
-            title: "บังคับใช้ระบบ Backup 2 ระดับและป้องกัน Local Restore ทับ Cloud",
-            layer: "Desktop / Tauri",
-            desc: "เมื่อเครื่องอยู่ในโหมด Online Sync ให้เปลี่ยนปุ่มกู้คืนไฟล์ .db เป็น 'Re-sync / สร้างฐานข้อมูลใหม่จาก Cloud' เพื่อกันข้อมูลเก่าทับ Cloud และล็อก reset_system ให้ต้องดำเนินการผ่าน Cloud Admin API เท่านั้น",
-            files: ["src-tauri/src/commands/system_cmd.rs", "src/pages/SettingsPage.tsx"],
-            criteria: "เครื่องโหมด Online ไม่สามารถกู้ไฟล์ .db เก่ามาดันทับ Cloud ได้ และสั่ง Re-sync จาก Cloud กลับมาครบถ้วน"
+            desc: "สร้าง src/lib/pdfCustomMillingSlip.ts (ใบฝากสีขนาด 58mm/80mm/A4 แสดงเลขคิว, ชื่อลูกค้า, พันธุ์ข้าว, จำนวนถุง, ค่าสี และ Dual-Mode QR) และ src/lib/pdfBagTags.ts (พิมพ์ Tag แยกรายถุง 01/05..05/05 พร้อม QR เฉพาะถุง รองรับทั้งม้วนความร้อนต่อเนื่องและสติ๊กเกอร์ A4)",
+            files: ["src/lib/pdfCustomMillingSlip.ts", "src/lib/pdfBagTags.ts", "src/lib/pdfQr.ts"],
+            criteria: "พรีวิวและสั่งพิมพ์ PDF ใบฝาก + Tag รายถุงภาษาไทย (IBM Plex Sans Thai) ได้ทั้งบนเบราว์เซอร์และ Desktop"
           }
         ]
       },
       {
         id: "phase-5",
         code: "Phase 5",
-        title: "Legacy Offline-to-Online Data Migration Tool (therice.db → Cloud)",
-        goal: "ให้โรงสีที่ใช้งาน The Rice แบบ Offline อยู่แล้วสามารถย้ายข้อมูลเดิมขึ้นระบบ Online ได้ครบถ้วนและตรวจสอบยอดได้ 100%",
-        gate: "นำเข้า therice.db จริงขึ้น PostgreSQL แล้วจำนวนบิล ยอดเงิน และยอดสต็อกทุกโกดังตรงกัน 100%",
+        title: "Web & Desktop UI — รับฝาก, คิว, ส่งมอบ QR และหน้าเช็คสถานะลูกค้า",
+        goal: "สร้างหน้าจอสำหรับเคาน์เตอร์รับฝากสีที่ใช้งานง่าย เร็ว ลดการพิมพ์ซ้ำ พร้อมหน้าสแกน QR ส่งมอบข้าว และหน้าเว็บ Public Status สำหรับลูกค้าสแกนดูสถานะเอง",
+        gate: "ใช้งานครบ Flow รับฝาก → พิมพ์ใบ+Tag → ดูคิว → สแกน QR ดูสถานะ (Public) → พนักงานสแกน QR ส่งมอบข้าว (ครบ/บางส่วน) บนเว็บและมือถือได้ลื่นไหล",
         tasks: [
           {
             id: "5.1",
-            title: "สร้าง Pre-Flight Validator สำหรับตรวจสอบ therice.db ก่อนอัปโหลด",
-            layer: "Database / Sync",
-            desc: "ตรวจสอบความสมบูรณ์ของไฟล์ SQLite (รัน migrations ล่าสุด, ตรวจ FK, ตรวจรหัสซ้ำ, กำหนด UUIDv7 และ mill_id ให้ข้อมูลเก่าทั้งหมดแบบ Deterministic พร้อมสร้าง backup ก่อนย้าย)",
-            files: ["src-tauri/src/sync/migration.rs"],
-            criteria: "สร้างรายงานสรุปจำนวนแถว ยอดซื้อ-ขายรวม และแจ้งเตือนหากพบข้อมูลผิดปกติก่อนเริ่มส่งขึ้น Cloud"
+            title: "สร้างหน้า รับฝากสีข้าว & จัดการคิว (CustomMillingIntakePage)",
+            layer: "Web / Frontend",
+            desc: "ฟอร์มรับฝากแบบเร็ว: ช่องเบอร์โทร/ชื่อลูกค้าพร้อม Auto-fill ลูกค้าเดิม, เลือกพันธุ์ข้าว (<Autocomplete>), จำนวนถุง, น้ำหนักข้าวเปลือก (ไม่บังคับ), โหมดค่าบริการ (คิดเงิน / สีฟรีเก็บผลพลอยได้), ปุ่มบันทึกและสั่งพิมพ์ใบฝาก+Tag ทันที พร้อมตารางคิว (<DataTable>) กรองสถานะและอัปเดต Real-time ผ่าน SSE",
+            files: ["src/pages/CustomMillingIntakePage.tsx", "src/App.tsx"],
+            criteria: "กรอกรับฝากและออกใบฝาก+Tag ได้ภายในไม่เกิน 20 วินาที, ตารางคิวค้นหาด้วยชื่อ/เบอร์/เลขคิวได้ทันที"
           },
           {
             id: "5.2",
-            title: "สร้าง Idempotent Bulk Import Endpoint และ Migration Wizard UI",
-            layer: "Backend / Rust",
-            desc: "สร้าง POST /api/v1/migration/import (รับ Snapshot แบบแบ่ง chunk ภายใน Transaction) และหน้า Wizard ใน SettingsPage ('อัปเกรดขึ้นระบบ Online') แสดง Progress Bar ทีละขั้นตอน",
-            files: ["crates/the-rice-server/src/routes/migration.rs", "src/pages/SettingsPage.tsx"],
-            criteria: "หากเน็ตหลุดกลางทางสามารถกด Resume/Retry ได้โดยไม่เกิดข้อมูลซ้ำบน Cloud"
+            title: "สร้างหน้าต่างสแกน QR รับข้าวคืน & ชำระค่าบริการ (Pickup Modal)",
+            layer: "Web / Frontend",
+            desc: "กดปุ่ม 'สแกน QR ส่งมอบข้าว' (หรือยิง USB Scanner บนหน้าคิว) → เปิด Modal แสดงสถานะใบฝาก, จำนวนข้าวสารที่สีเสร็จ, ยอดคงเหลือรอรับ, รองรับกรอกรับครบหรือรับบางส่วน, ชื่อผู้มารับ, ช่องทางชำระค่าสี (กรณี paid), ปุ่มยืนยันตัดสต๊อกและพิมพ์ใบรับข้าว",
+            files: ["src/components/CustomMillingPickupModal.tsx", "src/pages/CustomMillingIntakePage.tsx"],
+            criteria: "สแกน QR ใบฝากแล้วเปิดข้อมูลตรงใบทันที, ตัดสต๊อกและเปลี่ยนสถานะเป็น partial_pickup / picked_up ถูกต้อง"
           },
           {
             id: "5.3",
-            title: "สร้างรายงานตรวจสอบความตรงกันหลังย้ายข้อมูล (Parity Verification)",
-            layer: "Infra / QA",
-            desc: "เปรียบเทียบ checksum จำนวนแถว, SUM(net_amount) แยก buy/sell และ SUM(quantity_kg) รายโกดังระหว่าง Local SQLite กับ Cloud PostgreSQL ก่อนสลับ device_config เป็นโหมด Online Sync",
-            files: ["src-tauri/src/sync/migration.rs", "crates/the-rice-server/src/routes/migration.rs"],
-            criteria: "ระบบแสดงผลเทียบตัวเลข 2 ฝั่งตรงกัน 100% ก่อนยืนยันเปิดใช้งาน Online Sync"
+            title: "สร้างหน้าเว็บ Public QR Status สำหรับลูกค้า (/status/:token)",
+            layer: "Web / Frontend",
+            desc: "สร้าง Route สาธารณะที่ไม่ต้องล็อกอิน (รองรับเปิดจากมือถือทันทีเมื่อลูกค้าสแกน QR บนใบฝาก) แสดงชื่อโรงสี, เลขคิว, สถานะ Stepper (รอสี → กำลังสี → พร้อมรับข้าว → รับแล้ว), จำนวนข้าวสารที่ได้, ยอดค่าบริการ และเบอร์โทรแบบ PDPA Masking พร้อมปุ่มรีเฟรชสถานะ",
+            files: ["src/pages/PublicStatusPage.tsx", "src/App.tsx", "public/_redirects"],
+            criteria: "เปิดลิงก์ /status/<token> ในโหมด Incognito โดยไม่ล็อกอินได้สวยงามบนจอมือถือ และไม่มีข้อมูลลับรั่วไหล"
           }
         ]
       },
       {
         id: "phase-6",
         code: "Phase 6",
-        title: "Web View (Read-Only ก่อน — พร้อมขยายสู่การจัดการบนเว็บ)",
-        goal: "เปิดให้ผู้บริหารและฝ่ายบัญชีดู Dashboard, รายงาน, Export Excel/CSV และพิมพ์ใบเสร็จ PDF ผ่าน Browser ได้ทันที โดยวางสถาปัตยกรรมให้เปิดโหมดจัดการข้อมูลบนเว็บได้โดยไม่ต้องรื้อโค้ด",
-        gate: "เปิด Web Build บน Browser (PC & Mobile) ล็อกอินดู Dashboard/Reports/PDF/Excel ได้ครบ และสลับ feature flag เพื่อรองรับ Write UI ได้",
+        title: "Web & Desktop UI — ระบบหน้าเครื่องสีข้าว (Milling Run Floor UI)",
+        goal: "ออกแบบหน้าจอสำหรับพนักงานหน้าเครื่องสีที่ปุ่มใหญ่ ใช้งานง่ายบนมือถือ/แท็บเล็ตและคอมพิวเตอร์ สแกน Tag ถุงข้าวต่อเนื่อง จบใบกรอกแค่ข้าวสาร และปิดรอบกรอกผลผลิตเพิ่มเติมรวม",
+        gate: "พนักงานหน้าเครื่องสีสามารถสร้างรอบสี สแกนถุงครบทุกใบ กรอกข้าวสารรายใบ และปิดรอบบันทึกผลพลอยได้เข้าสต๊อกโรงสีได้ครบถ้วน",
         tasks: [
           {
             id: "6.1",
-            title: "รีแฟกเตอร์ src/lib/api.ts เป็น Transport Adapter Pattern",
+            title: "สร้างหน้า รอบสีข้าว & สแกน Tag ถุงข้าว (CustomMillingRunPage)",
             layer: "Web / Frontend",
-            desc: "แยก ApiTransport interface ออกเป็น TauriIpcTransport (เรียก invoke เดิม) และ HttpApiTransport (เรียก REST API + JWT Auto-refresh) พร้อม Capability Flags (isDesktop, readOnlyMode, capabilities)",
-            files: ["src/lib/api.ts", "src/lib/transport/tauriTransport.ts", "src/lib/transport/httpTransport.ts"],
-            criteria: "ทุก Page เรียก api.* เหมือนเดิมโดยไม่ต้องรู้ว่ารันบน Tauri หรือ Browser"
+            desc: "ปุ่มสร้างรอบสีใหม่, โหมดสแกน Tag ต่อเนื่อง (กล้อง/USB) แสดงความคืบหน้าต่อใบฝากแบบชัดๆ (เช่น สแกนแล้ว 3/5 ถุง) พร้อมแจ้งเตือนทันทีหากสแกนซ้ำ, ข้ามพันธุ์ หรือยังไม่ครบทุกถุงของใบฝากนั้น",
+            files: ["src/pages/CustomMillingRunPage.tsx", "src/App.tsx"],
+            criteria: "สแกนถุงครบ 5/5 ถุงแล้วขึ้นสถานะพร้อมบันทึกผลผลิต, สแกนถุงซ้ำหรือถุงที่สีไปแล้วมีเสียงและข้อความเตือน"
           },
           {
             id: "6.2",
-            title: "สร้าง Web Build Target และ Read-Only Dashboard / Reports / PDF / Excel",
+            title: "สร้างฟอร์มจบการสีรายใบฝากแบบเร็ว (กรอกแค่จำนวนข้าวสาร)",
             layer: "Web / Frontend",
-            desc: "เพิ่ม script build:web ใน package.json, ปรับการ Export Excel/CSV และ PDF ให้ดาวน์โหลดผ่าน Browser Blob เมื่อไม่ได้อยู่บน Tauri, ปรับ Navigation ให้รองรับหน้าจอมือถือ/แท็บเล็ต และซ่อน TitleBar ของ Desktop",
-            files: ["package.json", "vite.config.ts", "src/App.tsx", "src/pages/ReportsPage.tsx", "src/components/PdfReceiptModal.tsx"],
-            criteria: "pnpm run build:web สำเร็จ, เปิดบน Chrome/Safari มือถือและคอมได้, Export .xlsx/.csv และพรีวิวใบเสร็จ PDF ภาษาไทยได้ปกติ"
+            desc: "เมื่อสีข้าวของใบฝากใดเสร็จในรอบ กดปุ่ม 'สีเสร็จ' แล้วกรอกเพียงจำนวนข้าวสาร (น้ำหนัก กก. และ/หรือ จำนวนถุง ตามค่าเริ่มต้นที่ตั้งไว้) กด Enter บันทึกทันที → ระบบคำนวณ % Yield อัตโนมัติ, เพิ่มสต๊อกข้าวสารรอรับคืน และเปลี่ยนสถานะคิวเป็น 'พร้อมรับข้าว'",
+            files: ["src/pages/CustomMillingRunPage.tsx"],
+            criteria: "กรอกข้อมูลแค่ช่องข้าวสารช่องเดียวแล้วปิดงานใบฝากนั้นได้ทันที พร้อมอัปเดตหน้า Public Status ของลูกค้า"
           },
           {
             id: "6.3",
-            title: "วาง Capability Gates เตรียมพร้อมสำหรับเปิดโหมดจัดการข้อมูลบนเว็บ",
+            title: "สร้างหน้าสรุปปิดรอบสีและกรอกผลผลิตเพิ่มเติม (By-products Entry)",
             layer: "Web / Frontend",
-            desc: "ครอบปุ่ม/ฟอร์มแก้ไขข้อมูล (จ่ายเงิน, Master Data, โกดัง, ชั่งน้ำหนัก) ด้วย canWrite / feature flags ที่รับจาก Server Config เพื่อให้ในอนาคตสามารถเปิดการจัดการข้อมูลบนเว็บได้โดยไม่ต้องเขียนหน้าจอใหม่",
-            files: ["src/App.tsx", "src/pages/TradePage.tsx", "src/pages/PaymentsPage.tsx", "src/pages/MasterDataPage.tsx"],
-            criteria: "ในโหมด Read-Only ปุ่มเขียนถูกซ่อน/ปิดอย่างเรียบร้อย และเมื่อเปิด flag ในโหมดทดสอบสามารถเรียก REST API ได้ตรงตามสัญญา"
+            desc: "เมื่อทุกใบฝากในรอบสีเสร็จครบ กด 'ปิดรอบสี' → ระบบรวมยอดข้าวเปลือกและข้าวสารทั้งหมดในรอบ แสดงแถวกรอกผลผลิตเพิ่มเติม (รำละเอียด, รำหยาบ, ปลายข้าว, แกลบ ฯลฯ ดึงจาก Master สินค้า กรอก กก./กระสอบ ได้หลายรายการ) พร้อมระบุคลังโรงสีปลายทางแล้วนำเข้าสต๊อกโรงสีอัตโนมัติ",
+            files: ["src/components/CloseMillingRunModal.tsx", "src/pages/CustomMillingRunPage.tsx"],
+            criteria: "ปิดรอบสีแล้วสต๊อกผลพลอยได้เพิ่มขึ้นในคลังโรงสีตรงตามที่กรอก และดูย้อนหลังในประวัติรอบสีได้ครบ"
           }
         ]
       },
       {
         id: "phase-7",
         code: "Phase 7",
-        title: "Managed Cloud PaaS Deployment, CI/CD & E2E Verification",
-        goal: "นำระบบ Online Backend และ Web View ขึ้น Managed PaaS พร้อม Automated Backup, CI/CD และชุดทดสอบจำลองการทำงานหลายเครื่องแบบครบวงจร",
-        gate: "Production API + Managed Postgres + Web View ออนไลน์ผ่าน HTTPS, CI เขียวทั้งหมด และเอกสารอัปเดตครบ",
+        title: "Reports, Exports, End-to-End QA & Documentation",
+        goal: "สร้างหน้าสรุปรายงานการฝากสีข้าวครบชุดพร้อมส่งออก PDF/Excel/CSV ทดสอบความปลอดภัย RBAC/PDPA/Sync ครบทุกมิติ และอัปเดตเอกสารโครงการให้ตรงโค้ดจริง",
+        gate: "cargo test --workspace, cargo test -p the-rice-server -- --include-ignored, pnpm build, pnpm build:web ผ่าน 100% ทุกชุด และอัปเดต plans.html เป็น done ครบทุก Phase",
         tasks: [
           {
             id: "7.1",
-            title: "สร้าง Multi-Stage Dockerfile และไฟล์ตั้งค่า Managed PaaS",
-            layer: "Infra / QA",
-            desc: "เขียน Dockerfile (Rust release build ขนาดเล็ก) พร้อมไฟล์คอนฟิกสำหรับ Railway / Fly.io / Render, ตั้งค่า Managed PostgreSQL + Automated Daily Backup & PITR และการรัน sqlx migrate อัตโนมัติตอน Deploy",
-            files: ["Dockerfile", "railway.toml", ".env.example"],
-            criteria: "Deploy the-rice-server ขึ้น Staging/Production ได้สำเร็จและเข้าถึง /health ผ่าน HTTPS"
+            title: "สร้างหน้า รายงานระบบฝากสีข้าว & ส่งออก PDF/Excel/CSV",
+            layer: "Web / Frontend",
+            desc: "สร้าง CustomMillingReportsPage แสดง KPI สรุปรายวัน/ช่วงเวลา (จำนวนคิว, ข้าวเปลือกรับเข้า, ข้าวสารออก, % Yield เฉลี่ย, ผลพลอยได้รวม, รายได้ค่าสี), กราฟ Recharts, ตารางรายงานคงค้างรอสี/พร้อมรับแต่ยังไม่มารับ, รายงานประสิทธิภาพรอบสี และปุ่มส่งออก PDF (pdfmake), Excel (.xlsx) และ CSV",
+            files: ["src/pages/CustomMillingReportsPage.tsx", "src/lib/pdfCustomMillingReport.ts", "src/App.tsx"],
+            criteria: "ตัวเลขรายงานตรงกับสต๊อกและยอดเงินจริง 100% และดาวน์โหลดไฟล์ PDF/XLSX/CSV ภาษาไทยเปิดอ่านได้สมบูรณ์ทั้งบนเว็บและ Desktop"
           },
           {
             id: "7.2",
-            title: "Deploy Web View พร้อมตั้งค่า HTTPS, CORS และ Security Headers",
-            layer: "Infra / QA",
-            desc: "Deploy dist-web ขึ้น Static Hosting (Cloudflare Pages / Vercel / PaaS), ตั้งค่า CORS อนุญาตเฉพาะ Origin ที่กำหนด และตั้ง CSP ให้รองรับ pdfmake blob/data URLs",
-            files: ["public/_headers", "crates/the-rice-server/src/main.rs"],
-            criteria: "Web View เปิดผ่านโดเมน HTTPS ได้จริง, ไม่มี CORS error และพรีวิว PDF ไม่ติด CSP"
+            title: "ทดสอบความปลอดภัย RBAC, PDPA, Audit Log และ Multi-Device Sync Simulation",
+            layer: "QA / Docs",
+            desc: "เพิ่ม Integration Test ตรวจสิทธิ์แต่ละ Role (counter_staff ทำ mill ไม่ได้, miller_staff ทำ void ไม่ได้), ตรวจ Public QR Rate Limit & PDPA Masking, ตรวจ Void คืนสต๊อก และทดสอบจำลอง Desktop ออฟไลน์ ↔ Cloud Web ซิงค์ใบฝากและรอบสีข้ามเครื่อง",
+            files: ["crates/the-rice-server/tests/custom_milling_integration.rs", "crates/the-rice-server/tests/sync_simulation.rs"],
+            criteria: "Automated Tests ทั้ง workspace ผ่าน 100% ไม่มี flaky test และไม่พบช่องโหว่สิทธิ์หรือยอดสต๊อกเพี้ยน"
           },
           {
             id: "7.3",
-            title: "ตั้งค่า GitHub Actions CI และชุดทดสอบ Multi-Device Offline Sync Simulation",
-            layer: "Infra / QA",
-            desc: "สร้าง CI pipeline รัน cargo test --workspace, pnpm build, pnpm build:web และ Integration Test จำลองเครื่อง S1 + S2 ชั่งออฟไลน์พร้อมกัน → ต่อเน็ต → ตรวจยอดสต็อก, เลขบิล, Conflict Queue และ Migration Parity",
-            files: [".github/workflows/ci.yml", "crates/the-rice-server/tests/sync_simulation.rs"],
-            criteria: "CI ผ่านครบทุก Job บน Pull Request และจำลอง Conflict + Recovery ได้อัตโนมัติ"
-          },
-          {
-            id: "7.4",
-            title: "อัปเดตเอกสารระบบทั้งหมด (README, docs/, DNA.md)",
-            layer: "Infra / QA",
-            desc: "อัปเดตคู่มือการใช้งานโหมด Online/Offline, คู่มือการติดตั้ง PaaS และ Recovery Runbook (กรณีเครื่องชั่งพังและต้องการ Re-sync จาก Cloud) รวมถึงอัปเดต DNA.md",
-            files: ["README.md", "docs/architecture-and-api.md", "docs/operations-guide.md", "DNA.md"],
-            criteria: "เอกสารทุกไฟล์สะท้อนสถาปัตยกรรม Online Sync และ Web View ตรงกับโค้ดจริง"
+            title: "ตรวจรับ Build (Desktop + Web), อัปเดตเอกสาร และปิดสถานะใน plans.html",
+            layer: "QA / Docs",
+            desc: "รัน pnpm build, pnpm build:web และ cargo test --workspace ตรวจรับความเรียบร้อย อัปเดต DNA.md, docs/user-guide.md, docs/database-schema.md, docs/architecture-and-api.md และอัปเดตสถานะใน plans.html เป็น done ครบทุก Phase",
+            files: ["DNA.md", "docs/user-guide.md", "docs/database-schema.md", "docs/architecture-and-api.md", "plans.html"],
+            criteria: "Build ผ่านทั้ง 2 เป้าหมาย, เอกสารตรงกับระบบ v2.1 จริง และ plans.html แสดงความคืบหน้า 100%"
           }
         ]
       }
@@ -1398,86 +1367,66 @@
       blocked: "ติดปัญหา"
     };
 
-    // IMPORTANT: ทุกครั้งที่ทำงานเสร็จในแต่ละ Task/Phase ต้องกลับมาอัปเดตสถานะใน DEFAULT_STATE
-    // และบันทึกหมายเหตุ/commit hash ให้ตรงกับโค้ดจริงเสมอ
+    // =========================================================================
+    // DEFAULT_STATE: อัปเดตสถานะจริงของแต่ละ Task ที่นี่ทุกครั้งเมื่อเริ่ม/จบ Phase
+    // ค่าที่เป็นไปได้: "pending" | "in_progress" | "done" | "blocked"
+    // =========================================================================
     const DEFAULT_STATE = {
       statuses: {
-        // Phase 0: Foundation Hardening & Pre-Sync Bug Fixes (เสร็จสมบูรณ์)
         "0.1": "done",
         "0.2": "done",
         "0.3": "done",
         "0.4": "done",
-        "0.5": "done",
-        "0.6": "done",
-        // Phase 1: Shared Core Extraction (เสร็จสมบูรณ์)
         "1.1": "done",
         "1.2": "done",
         "1.3": "done",
-        // Phase 2: Sync-Ready Data Model & Station-Scoped Sequences (เสร็จสมบูรณ์)
         "2.1": "done",
         "2.2": "done",
         "2.3": "done",
         "2.4": "done",
-        // Phase 3: Online Backend API Server (เสร็จสมบูรณ์)
+        "2.5": "done",
         "3.1": "done",
         "3.2": "done",
-        "3.3": "done",
-        "3.4": "done",
-        "3.5": "done",
-        // Phase 4: Desktop Hybrid Sync Engine & Online Mode UI (เสร็จสมบูรณ์)
         "4.1": "done",
         "4.2": "done",
         "4.3": "done",
-        "4.4": "done",
-        "4.5": "done",
-        // Phase 5: Legacy Offline-to-Online Data Migration Tool (เสร็จสมบูรณ์)
         "5.1": "done",
         "5.2": "done",
         "5.3": "done",
-        // Phase 6: Web View (เสร็จสมบูรณ์)
         "6.1": "done",
         "6.2": "done",
         "6.3": "done",
-        // Phase 7: Cloud Deployment, Security Hardening & E2E Testing (เสร็จสมบูรณ์)
         "7.1": "done",
         "7.2": "done",
-        "7.3": "done",
-        "7.4": "done"
+        "7.3": "done"
       },
       notes: {
-        "0.1": "เสร็จสมบูรณ์ — จัดกลุ่มด้วย product_id ทั้ง Warehouse/Milling + backfill legacy product_id + Frontend keys/chart (commit 1aaafc6 + backfill/milling fix)",
-        "0.2": "เสร็จสมบูรณ์ — void guard บิลชำระเงินแล้ว + payment_status='voided' + audit VOID_PAID_TICKET (commit 1aaafc6)",
-        "0.3": "เสร็จสมบูรณ์ — บังคับ warehouse_id ใน complete_ticket + unit test (commit 1aaafc6)",
-        "0.4": "เสร็จสมบูรณ์ — แยก get_public_branding, ล็อก get_settings, บังคับ must_change_password ทั้ง Backend/Frontend (commit 1aaafc6)",
-        "0.5": "เสร็จสมบูรณ์ — ใช้ range index idx_tickets_type_date + offset pagination + multi-page export (commit 1aaafc6)",
-        "0.6": "เสร็จสมบูรณ์ — เวอร์ชัน 2.0.0 ตรงกันทุกไฟล์ + จำกัด open_file_in_os ใน exports_dir ข้าม OS (commit 1aaafc6)",
-        "1.1": "เสร็จสมบูรณ์ — Root Cargo Workspace + crates/the-rice-core (commit 1aaafc6)",
-        "1.2": "เสร็จสมบูรณ์ — ย้าย calculator, milling, auth/RBAC, models, validation, sync_rules เข้า the-rice-core (commit 1aaafc6)",
-        "1.3": "เสร็จสมบูรณ์ — 20 unit tests ใน the-rice-core ผ่านครบทุกกรณี (commit 1aaafc6)",
-        "2.1": "เสร็จสมบูรณ์ — UUIDv7 backfill + AFTER INSERT triggers + updated_at backfill (commit 915de99)",
-        "2.2": "เสร็จสมบูรณ์ — device_config/sync_outbox/sync_conflicts + reset_system cleanup (commit 915de99)",
-        "2.3": "เสร็จสมบูรณ์ — station_sequences + station-prefixed queue/ticket/milling + queue search (commit 915de99)",
-        "2.4": "เสร็จสมบูรณ์ — 0001_init.sql ผ่านทดสอบบน PostgreSQL 16 (commit 915de99)",
-        "3.1": "เสร็จสมบูรณ์ — Axum HTTP server, PgPool, tracing, CORS/compression/limit, rate limiter, graceful shutdown, GET /health + additive migration 0002 (commit a8da847)",
-        "3.2": "เสร็จสมบูรณ์ — Cloud bootstrap, Argon2 login, JWT access + rotating hashed refresh token (reuse detection), live RBAC middleware และ /api/v1/devices/register (commit a8da847)",
-        "3.3": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/sync/push + GET /api/v1/sync/pull ตาม Hybrid Conflict Policy (Append-Only, State Machine + Conflict Queue, LWW) (commit a8da847)",
-        "3.4": "เสร็จสมบูรณ์ — Real-time SSE GET /api/v1/sync/stream แยก broadcast channel ตาม mill_id พร้อม heartbeat และ lagged resync (ทดสอบส่งถึง < 1s) (commit a8da847)",
-        "3.5": "เสร็จสมบูรณ์ — Direct REST API (/dashboard, /reports, /tickets, /payments, /warehouses, /master, /settings, /conflicts/resolve) พร้อม RBAC และ Integration Tests บน PostgreSQL (commit a8da847)",
-        "4.1": "เสร็จสมบูรณ์ — Transactional Outbox (src-tauri/src/db/outbox.rs) เชื่อมแบบ Atomic ในทุกคำสั่งเขียน (ticket, warehouse/stock, master, milling, auth, role, settings, audit) พร้อม unit test ตรวจ rollback (commit b43f965)",
-        "4.2": "เสร็จสมบูรณ์ — Background Sync Worker (src-tauri/src/sync/client.rs, apply.rs, worker.rs) รองรับ Immediate Push, SSE listener, 30s fallback, exponential backoff และ emit Tauri events (commit b43f965)",
-        "4.3": "เสร็จสมบูรณ์ — หน้าเลือกโหมด Offline / Online Sync และ Station Code ใน SetupWizardPage และ OnlineSyncSettingsPanel ใน SettingsPage พร้อม 7 Sync IPC commands (commit b43f965)",
-        "4.4": "เสร็จสมบูรณ์ — Bottom SyncStatusBar ด้านล่างแอป (สถานะ + สถานี + จำนวนค้างส่ง/ขัดแย้ง + ปุ่มซิงค์เดี๋ยวนี้) + SyncConflictsPanel (<DataTable> + <Modal> diff viewer) และ auto-refresh (commit b43f965)",
-        "4.5": "เสร็จสมบูรณ์ — ล็อก local restore_backup และ reset_system ในโหมด Online Sync พร้อมปุ่มและคำสั่ง resync_from_cloud (สร้าง therice_preresync_*.db ก่อนทุกครั้ง) (commit b43f965)",
-        "5.1": "เสร็จสมบูรณ์ — Pre-Flight Validator (src-tauri/src/sync/migration.rs) ตรวจ migrations, PRAGMA foreign_key_check, UUIDv7, สร้าง therice_premigration_*.db และรายงานสรุปก่อนย้าย (commit b43f965)",
-        "5.2": "เสร็จสมบูรณ์ — Idempotent POST /api/v1/migration/import (deterministic event_id=uuid, 200 rows/chunk, Resume/Retry ได้) + MigrationWizardPanel ใน SettingsPage พร้อม progress bar และ 1-click Bootstrap (commit b43f965)",
-        "5.3": "เสร็จสมบูรณ์ — GET /api/v1/migration/parity + ตารางเทียบยอด Local SQLite vs Cloud PostgreSQL (จำนวนแถว, ยอดซื้อ-ขาย, สต็อกรายโกดัง) ก่อนยืนยันเปิดโหมด Online Sync (commit b43f965)",
-        "6.1": "เสร็จสมบูรณ์ — รีแฟกเตอร์ src/lib/api.ts เป็น Transport Adapter Pattern (TauriIpcTransport + HttpApiTransport + JWT single-flight auto-refresh + UuidRegistry + RuntimeCapabilities) (commit b43f965)",
-        "6.2": "เสร็จสมบูรณ์ — เพิ่ม build:web / dev:web / preview:web (dist-web), ดาวน์โหลด Excel/CSV/PDF ผ่าน Browser Blob, ซ่อน TitleBar/SyncStatusBar บนเว็บ และเพิ่ม Mobile/Tablet Responsive Navigation Drawer (commit b43f965)",
-        "6.3": "เสร็จสมบูรณ์ — เพิ่ม GET /api/v1/web/config (WEB_WRITE_ENABLED) และครอบปุ่ม/ฟอร์มเขียนทั้งหมดด้วย Capability Gates ใน TradePage, PaymentsPage, ProductsPage, CompaniesPage, WarehousePage, SettingsPage และ PdfReceiptModal (commit b43f965)",
-        "7.1": "เสร็จสมบูรณ์ — Multi-stage Dockerfile (rust:1-slim-bookworm + debian:bookworm-slim non-root + HEALTHCHECK), .dockerignore, railway.toml และ ServerConfig รองรับ PORT / LOG_FORMAT=json + .env.example (commit b43f965)",
-        "7.2": "เสร็จสมบูรณ์ — public/_headers (Security Headers + Strict CSP รองรับ pdfmake blob/data), public/_redirects, .gitignore (dist-web/) และ Security Headers middleware ฝั่ง the-rice-server ผ่าน build:web + unit test (commit b43f965)",
-        "7.3": "เสร็จสมบูรณ์ — .github/workflows/ci.yml (pnpm 10, Frontend Desktop+Web, Rust Core+Server+PG16, Tauri Windows, Docker Build) และ sync_simulation.rs ผ่านทดสอบครบ 60/60 และ push ขึ้น origin/main แล้ว (commit b43f965)",
-        "7.4": "เสร็จสมบูรณ์ — อัปเดต README.md, docs/README.md, docs/user-guide.md, docs/architecture-and-api.md (67 IPC + RBAC + Sync/Web), docs/database-schema.md, docs/operations-guide.md (PaaS/Web View Deploy + DR Runbook), DNA.md และ plans.html เป็น v2.0.0 ตรงกับโค้ดจริงทั้งหมด (commit b43f965)"
+        "0.1": "ผ่าน cargo test -p the-rice-core: Order/Bag/Run State Machines + validate_*_transition ครบทุกกรณี",
+        "0.2": "ผ่าน cargo test -p the-rice-core + pnpm build/build:web: Fee modes, Yield %, Partial/Full Pickup, Run summary ตรงกันทั้ง Rust และ TS",
+        "0.3": "ผ่าน cargo test --workspace (73/73): เพิ่ม 6 สิทธิ์ custom_milling.* + ROLE_PRESETS (counter_staff, miller_staff) + sync permissions.ts",
+        "0.4": "ผ่าน cargo test -p the-rice-core: mask_phone_pdpa, CM/Bag Tag formatter, Dual-Mode QR/CMBAG parser และ sync_rules ครบทั้ง 7 ตารางใหม่",
+        "1.1": "ผ่าน pg_migrations บน PostgreSQL 16 จริง: สร้าง 0003_custom_milling.sql ครบ 7 ตาราง + warehouses.warehouse_kind + Indexes",
+        "1.2": "ผ่าน cargo test --workspace (76/76): SQLite additive migration + PRAGMA foreign_key_check + legacy v2.0 upgrade + auto-seed คลัง CUSTODY",
+        "1.3": "ผ่าน unit test แยกสต๊อก mill vs custody ทั้ง SQLite IPC (warehouse_cmd.rs) และ Cloud REST API (routes/master.rs)",
+        "2.1": "ผ่าน custom_milling_api on PG16: GET customers auto-fill, POST/GET orders, สร้าง 5 bag tags 01/05..05/05 + custody paddy stock IN + SSE",
+        "2.2": "ผ่าน custom_milling_api on PG16: POST runs, scan-bag กันสแกนซ้ำ + ตัด custody paddy, complete กรอกแค่ข้าวสาร, close run นำผลพลอยได้เข้าคลังโรงสี",
+        "2.3": "ผ่าน custom_milling_api on PG16: GET by-qr, POST pickup ครบ/บางส่วน + ชำระค่าสี, POST void order/run ตีกลับ stock_movements สุทธิเป็น 0 + audit_logs",
+        "2.4": "ผ่าน custom_milling_api on PG16: Public QR Status ซ่อนเบอร์โทร PDPA (081-XXX-5678), 404 token ผิด, 429 IP rate limit",
+        "2.5": "ผ่าน custom_milling_api on PG16: GET reports KPI/Backlog/Daily/Byproducts + capabilities.custom_milling เมื่อเปิด WEB_WRITE_ENABLED=true",
+        "3.1": "ผ่าน cargo test --workspace (the-rice-lib 39/39): 15 Tauri IPC Commands ฝั่ง SQLite (custom_milling_cmd.rs) + Unit Test ครบ Flow รับฝาก → สี → ปิดรอบ → รับคืน → Void",
+        "3.2": "ผ่าน cargo test --workspace (79/79): เชื่อม Transactional Outbox (outbox.rs), Pull Apply ไม่วนซ้ำ (apply.rs) และ Cloud Sync Engine + RBAC + Conflict Policy (sync_engine.rs) ครบ 7 ตารางใหม่",
+        "4.1": "ผ่าน pnpm build + pnpm build:web (0 TS errors): เพิ่ม TS Models ฝากสีข้าวครบ + Wire 16 methods ทั้ง TauriIpcTransport และ HttpApiTransport + warehouse_kind filter",
+        "4.2": "ผ่าน pnpm build + pnpm build:web: เพิ่ม html5-qrcode (dynamic import), useBarcodeScanner (USB + 1.5s dedup + Web Audio beep) และ QrScannerModal (กล้อง + USB fallback)",
+        "4.3": "ผ่าน pnpm build + pnpm build:web: เพิ่ม pdfCustomMillingSlip.ts (58mm/80mm/A5 + Dual-Mode QR) และ pdfBagTags.ts (ม้วนความร้อน 58mm/80mm + สติ๊กเกอร์ A5 พร้อม CMBAG QR)",
+        "5.1": "ผ่าน pnpm build + pnpm build:web (0 TS errors): สร้าง CustomMillingIntakePage.tsx (ฟอร์มรับฝากเร็ว + Auto-fill ลูกค้า + คำนวณค่าสี Live + DataTable คิว + Void พร้อมเหตุผล) และ CustomMillingPrintModal.tsx (ใบฝาก & Tag ถุง Thermal 58mm/80mm และ A5)",
+        "5.2": "ผ่าน pnpm build + pnpm build:web: สร้าง CustomMillingPickupModal.tsx (รับคืนครบ/บางส่วน + ชำระค่าสี + ประวัติรับคืน) เชื่อม USB/กล้อง QrScannerModal + ค้นหาตาม QR/รหัสใบฝาก",
+        "5.3": "ผ่าน pnpm build + pnpm build:web: สร้าง PublicStatusPage.tsx (Mobile-first Stepper + PDPA เบอร์โทร + รีเฟรชสถานะ) และ route /q/:token, /status/:token ใน App.tsx ก่อนหน้า Login (public/_redirects พร้อม SPA fallback)",
+        "6.1": "ผ่าน pnpm build + pnpm build:web (0 TS errors): รวมหน้าเครื่องสีฝากสี (CustomMillingRunSection.tsx) เข้าใน MillingPage.tsx ด้วยตัวสลับโหมด 'สีข้าวของโรงสีเอง | สีข้าวฝากสีลูกค้า' (ลบเมนูซ้ำซ้อนออก เปิดทั้ง Desktop & Web) พร้อมสแกน Tag ถุง USB ต่อเนื่อง F3, เสียงเตือนซ้ำ/ข้ามพันธุ์ และประวัติรอบสี DataTable",
+        "6.2": "ผ่าน pnpm build + pnpm build:web: สร้าง CompleteCmOrderModal.tsx (กรอกแค่ข้าวสาร กก./ถุง กด Enter บันทึกทันที พร้อมคำนวณ % Yield อัตโนมัติและยืนยันหากสแกนถุงยังไม่ครบ)",
+        "6.3": "ผ่าน pnpm build + pnpm build:web: สร้าง CloseMillingRunModal.tsx (สรุปยอดรวมทั้งรอบ + กรอกผลพลอยได้หลายรายการเข้าคลังโรงสี warehouse_kind=mill เท่านั้น) และ CmRunDetailModal.tsx สำหรับดูประวัติย้อนหลัง",
+        "7.1": "ผ่าน pnpm build + pnpm build:web: รวม CustomMillingReportsSection.tsx (KPI + Recharts + ตารางสรุปรายวัน/คิวคงค้าง/ประสิทธิภาพรอบสี) ใน ReportsPage.tsx พร้อม pdfCustomMillingReport.ts (PDF ภาษาไทย) + Export Excel (.xlsx) และ CSV",
+        "7.2": "ผ่าน PG16 Integration Tests 100%: เพิ่ม RBAC isolation tests (counter_staff vs miller_staff 403/201 + audit_logs) ใน custom_milling_api.rs และ Multi-Device Sync ครบ 7 ตารางฝากสีใน sync_simulation.rs",
+        "7.3": "ผ่าน Exit Gate ครบทุกชุด (cargo test --workspace 79/79, PG16 E2E 15/15, pnpm build & build:web 0 errors), อัปเดต README.md + docs/* ครบและปิด plans.html 100%"
       }
     };
 
@@ -1486,12 +1435,26 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) {
           return {
+            version: DEFAULT_STATE_VERSION,
             statuses: { ...DEFAULT_STATE.statuses },
             notes: { ...DEFAULT_STATE.notes }
           };
         }
         const parsed = JSON.parse(raw);
+        if (!parsed || parsed.version !== DEFAULT_STATE_VERSION) {
+          const fresh = {
+            version: DEFAULT_STATE_VERSION,
+            statuses: { ...DEFAULT_STATE.statuses },
+            notes: {
+              ...(parsed && typeof parsed.notes === "object" ? parsed.notes : {}),
+              ...DEFAULT_STATE.notes
+            }
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+          return fresh;
+        }
         return {
+          version: DEFAULT_STATE_VERSION,
           statuses: {
             ...DEFAULT_STATE.statuses,
             ...(parsed && typeof parsed.statuses === "object" ? parsed.statuses : {})
@@ -1503,6 +1466,7 @@
         };
       } catch {
         return {
+          version: DEFAULT_STATE_VERSION,
           statuses: { ...DEFAULT_STATE.statuses },
           notes: { ...DEFAULT_STATE.notes }
         };
@@ -1662,6 +1626,8 @@
           if (layerFilter !== "all" && t.layer !== layerFilter) return false;
           if (query) {
             const hay = [
+              phase.code,
+              phase.title,
               t.id,
               t.title,
               t.desc,
@@ -1676,11 +1642,12 @@
         });
 
         if (filteredTasks.length === 0) return;
-        visibleTasks += filteredTasks.length;
 
-        const pDone = phase.tasks.filter((t) => getStatus(t.id) === "done").length;
-        const pPct = Math.round((pDone / phase.tasks.length) * 100);
-        const allDone = pDone === phase.tasks.length;
+        let pDone = 0;
+        phase.tasks.forEach((t) => {
+          if (getStatus(t.id) === "done") pDone++;
+        });
+        const pPct = phase.tasks.length ? Math.round((pDone / phase.tasks.length) * 100) : 0;
 
         const section = document.createElement("section");
         section.className = "phase-card";
@@ -1695,13 +1662,12 @@
                 <p class="phase-goal">${escapeHtml(phase.goal)}</p>
               </div>
               <div class="phase-meta">
-                <button type="button" class="btn ${allDone ? "" : "btn-primary"}" data-phase-toggle="${phase.id}">
-                  ${allDone ? "รีเซ็ต Phase นี้" : "ทำเครื่องหมายเสร็จทั้ง Phase"}
-                </button>
+                <button type="button" class="btn btn-sm" data-phase-done="${phase.id}">ติ๊กเสร็จทั้ง Phase</button>
+                <button type="button" class="btn btn-sm" data-phase-reset="${phase.id}">ล้างสถานะ Phase</button>
               </div>
             </div>
             <div class="phase-progress-wrap">
-              <div class="progress-track" aria-hidden="true">
+              <div class="progress-track">
                 <div class="progress-fill ${pPct === 100 ? "complete" : ""}" style="width: ${pPct}%"></div>
               </div>
               <span class="phase-progress-text num">${pDone}/${phase.tasks.length} (${pPct}%)</span>
@@ -1709,23 +1675,29 @@
           </div>
           <div class="task-list"></div>
           <div class="phase-footer">
-            <span><strong>เกณฑ์ปิด Phase (Exit Gate):</strong> ${escapeHtml(phase.gate)}</span>
+            <span><strong>เกณฑ์ผ่าน ${escapeHtml(phase.code)} (Exit Gate):</strong> ${escapeHtml(phase.gate)}</span>
+            <span class="mono" style="font-size: 11.5px; color: var(--accent-hover);">* เมื่อผ่าน Gate ให้อัปเดตสถานะใน plans.html ทันที</span>
           </div>
         `;
 
-        section.querySelector("[data-phase-toggle]").addEventListener("click", () => {
-          setPhaseAllStatus(phase.id, allDone ? "pending" : "done");
+        section.querySelector(`[data-phase-done="${phase.id}"]`).addEventListener("click", () => {
+          setPhaseAllStatus(phase.id, "done");
+        });
+        section.querySelector(`[data-phase-reset="${phase.id}"]`).addEventListener("click", () => {
+          setPhaseAllStatus(phase.id, "pending");
         });
 
         const taskListEl = section.querySelector(".task-list");
 
         filteredTasks.forEach((task) => {
+          visibleTasks++;
           const st = getStatus(task.id);
-          const note = state.notes[task.id] || "";
+          const noteVal = state.notes[task.id] || "";
+
           const row = document.createElement("article");
           row.className = "task-row" + (st === "done" ? " is-done" : "");
 
-          const filesHtml = (task.files || [])
+          const fileChips = (task.files || [])
             .map((f) => `<code class="file-chip mono">${escapeHtml(f)}</code>`)
             .join("");
 
@@ -1741,7 +1713,7 @@
               <div class="task-details-grid">
                 <div>
                   <span class="detail-label">ไฟล์ที่เกี่ยวข้อง</span>
-                  <div class="file-chips">${filesHtml}</div>
+                  <div class="file-chips">${fileChips}</div>
                 </div>
                 <div>
                   <span class="detail-label">เกณฑ์ตรวจรับ (Acceptance Criteria)</span>
@@ -1749,7 +1721,7 @@
                 </div>
               </div>
               <div class="task-note-wrap">
-                <input type="text" class="task-note-input" placeholder="บันทึกเพิ่มเติม (เช่น commit hash, ผู้รับผิดชอบ, หรือหมายเหตุปัญหา)..." value="${escapeHtml(note)}" aria-label="บันทึกเพิ่มเติมสำหรับงาน ${escapeHtml(task.id)}" />
+                <input type="text" class="task-note-input" placeholder="บันทึกความคืบหน้า / ลิงก์ PR / commit หรือปัญหาที่พบ..." value="${escapeHtml(noteVal)}" aria-label="บันทึกเพิ่มเติมสำหรับงาน ${escapeHtml(task.id)}" />
               </div>
             </div>
             <div class="task-controls">
@@ -1796,10 +1768,9 @@
       renderPhases();
     }
 
-    // Export / Import / Reset / Print
     document.getElementById("btn-export").addEventListener("click", () => {
       const payload = {
-        project: "The Rice — Online Mode Plan",
+        project: "The Rice v2.1 — Custom Rice Milling Plan",
         exportedAt: new Date().toISOString(),
         statuses: state.statuses,
         notes: state.notes
@@ -1808,7 +1779,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `therice-online-plan-progress-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `therice-custom-milling-plan-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

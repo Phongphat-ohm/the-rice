@@ -2,15 +2,22 @@ import type {
   AppSettings,
   AuditLogEntry,
   BackupFileInfo,
+  CloseCmRunRequest,
+  CmCustomer,
+  CmOrder,
+  CmReportSummary,
+  CmRun,
   Company,
   CompleteMillingBatchRequest,
   ConfigureOnlineSyncRequest,
+  CreateCmOrderRequest,
   CreateRoleRequest,
   CreateUserRequest,
   DashboardSummary,
   DeviceConfig,
   EditMillingBatchRequest,
   ErrorLogEntry,
+  ListCmOrdersFilter,
   MillingBatch,
   MigrationUploadRequest,
   MigrationUploadResult,
@@ -21,10 +28,13 @@ import type {
   PreflightReport,
   Product,
   PublicBranding,
+  PublicCmStatus,
+  RecordCmPickupRequest,
   ReportSummary,
   ResolveConflictRequest,
   ResyncResult,
   RoleInfo,
+  ScanCmBagResponse,
   SessionUser,
   SetupStatus,
   StartMillingBatchRequest,
@@ -49,6 +59,7 @@ export interface RuntimeCapabilities {
   canWriteWarehouses: boolean;
   canWriteStock: boolean;
   canWriteMilling: boolean;
+  canWriteCustomMilling: boolean;
   canWriteSettings: boolean;
   canManageUsers: boolean;
   canExportFiles: boolean;
@@ -67,6 +78,7 @@ export interface WebConfigPayload {
     warehouses: boolean;
     stock_adjust: boolean;
     milling: boolean;
+    custom_milling?: boolean;
     settings: boolean;
     users: boolean;
     exports: boolean;
@@ -121,11 +133,14 @@ export interface ApiTransport {
     req: Omit<Product, "id" | "created_at" | "default_warehouse_name"> & { id?: number | null }
   ): Promise<Product>;
 
-  listWarehouses(active_only?: boolean): Promise<Warehouse[]>;
+  listWarehouses(active_only?: boolean, warehouse_kind?: string | null): Promise<Warehouse[]>;
   upsertWarehouse(
     req: Omit<Warehouse, "id" | "created_at"> & { id?: number | null }
   ): Promise<Warehouse>;
-  getWarehouseStockSummary(warehouse_id?: number | null): Promise<WarehouseStockRow[]>;
+  getWarehouseStockSummary(
+    warehouse_id?: number | null,
+    warehouse_kind?: string | null
+  ): Promise<WarehouseStockRow[]>;
   listStockMovements(warehouse_id?: number | null, limit?: number): Promise<StockMovement[]>;
   adjustStock(req: {
     warehouse_id: number;
@@ -248,6 +263,7 @@ export interface ApiTransport {
 
   getSyncConfig(): Promise<DeviceConfig>;
   getSyncStatus(): Promise<SyncStatus>;
+  getPublicSyncStatus(): Promise<SyncStatus>;
   configureOnlineSync(req: ConfigureOnlineSyncRequest): Promise<DeviceConfig>;
   switchToOfflineMode(): Promise<DeviceConfig>;
   triggerSyncNow(): Promise<SyncStatus>;
@@ -259,4 +275,27 @@ export interface ApiTransport {
   migrationUpload(req: MigrationUploadRequest): Promise<MigrationUploadResult>;
   migrationVerifyParity(): Promise<ParityComparisonResult>;
   migrationFinalizeOnline(latest_seq: number): Promise<DeviceConfig>;
+
+  // Custom Rice Milling (v2.1 Phase 4)
+  searchCmCustomers(q?: string, limit?: number): Promise<CmCustomer[]>;
+  createCmOrder(req: CreateCmOrderRequest): Promise<CmOrder>;
+  listCmOrders(filter?: ListCmOrdersFilter): Promise<CmOrder[]>;
+  getCmOrder(order_id: number): Promise<CmOrder>;
+  getCmOrderByQr(code: string): Promise<CmOrder>;
+  listCmRuns(status?: string | null, limit?: number, offset?: number): Promise<CmRun[]>;
+  createCmRun(remarks?: string): Promise<CmRun>;
+  getCmRun(run_id: number): Promise<CmRun>;
+  scanCmBag(run_id: number, code: string): Promise<ScanCmBagResponse>;
+  completeCmRunOrder(
+    run_id: number,
+    order_id: number,
+    milled_rice_kg: number,
+    milled_rice_bags?: number | null
+  ): Promise<CmOrder>;
+  closeCmRun(run_id: number, req: CloseCmRunRequest): Promise<CmRun>;
+  recordCmPickup(order_id: number, req: RecordCmPickupRequest): Promise<CmOrder>;
+  voidCmOrder(order_id: number, reason: string): Promise<CmOrder>;
+  voidCmRun(run_id: number, reason: string): Promise<CmRun>;
+  getCmReports(date_from?: string | null, date_to?: string | null): Promise<CmReportSummary>;
+  getPublicCmStatus(public_token: string): Promise<PublicCmStatus>;
 }

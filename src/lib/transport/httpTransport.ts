@@ -1,14 +1,24 @@
 import type {
   AppSettings,
+  CmBag,
+  CmByproduct,
+  CmCustomer,
+  CmOrder,
+  CmPickup,
+  CmReportSummary,
+  CmRun,
+  CmRunOrder,
   Company,
   DashboardSummary,
   PaperSize,
   PriceUnit,
   Product,
   PublicBranding,
+  PublicCmStatus,
   QueueSlipWidth,
   ReportSummary,
   RoundingMode,
+  ScanCmBagResponse,
   SessionUser,
   StockMovement,
   SyncStatus,
@@ -16,6 +26,7 @@ import type {
   TransactionType,
   UserRole,
   Warehouse,
+  WarehouseKind,
   WeighTicket,
   WeightDeductMode,
   MoneyDeductMode,
@@ -112,12 +123,14 @@ interface CloudWarehouse {
   name: string;
   location: string;
   capacity_tons: number;
+  warehouse_kind?: WarehouseKind;
   is_active: boolean;
   created_at: string;
 }
 
 interface CloudWarehouseStockRow {
   warehouse_id: string | null;
+  warehouse_kind?: WarehouseKind;
   warehouse_name: string;
   product_id: string | null;
   product_name: string;
@@ -643,11 +656,14 @@ export function createHttpTransport(): ApiTransport {
       return mapProduct(created);
     },
 
-    listWarehouses: async (active_only = false) => {
+    listWarehouses: async (active_only = false, warehouse_kind = null) => {
       const rows = await request<CloudWarehouse[]>("GET", "/api/v1/warehouses", {
-        query: { active_only },
+        query: { active_only, warehouse_kind: warehouse_kind || undefined },
       });
-      return rows.map(mapWarehouse);
+      return rows.map((w) => ({
+        ...mapWarehouse(w),
+        warehouse_kind: w.warehouse_kind ?? "mill",
+      }));
     },
 
     upsertWarehouse: async (req) => {
@@ -656,6 +672,7 @@ export function createHttpTransport(): ApiTransport {
         name: req.name,
         location: req.location,
         capacity_tons: req.capacity_tons,
+        warehouse_kind: req.warehouse_kind ?? "mill",
         is_active: req.is_active,
       };
       if (req.id) {
@@ -663,19 +680,23 @@ export function createHttpTransport(): ApiTransport {
         const updated = await request<CloudWarehouse>("PUT", `/api/v1/warehouses/${uuid}`, {
           body,
         });
-        return mapWarehouse(updated);
+        return { ...mapWarehouse(updated), warehouse_kind: updated.warehouse_kind ?? "mill" };
       }
       const created = await request<CloudWarehouse>("POST", "/api/v1/warehouses", { body });
-      return mapWarehouse(created);
+      return { ...mapWarehouse(created), warehouse_kind: created.warehouse_kind ?? "mill" };
     },
 
-    getWarehouseStockSummary: async (warehouse_id = null) => {
+    getWarehouseStockSummary: async (warehouse_id = null, warehouse_kind = null) => {
       const rows = await request<CloudWarehouseStockRow[]>("GET", "/api/v1/warehouses/stock-summary", {
-        query: { warehouse_id: reg.toUuid(warehouse_id) },
+        query: {
+          warehouse_id: reg.toUuid(warehouse_id),
+          warehouse_kind: warehouse_kind || undefined,
+        },
       });
       return rows.map((r) => ({
         warehouse_id: reg.toId(r.warehouse_id),
         warehouse_name: r.warehouse_name,
+        warehouse_kind: r.warehouse_kind ?? "mill",
         product_id: reg.toNullableId(r.product_id),
         product_name: r.product_name,
         product_category: r.product_category,
@@ -877,6 +898,16 @@ export function createHttpTransport(): ApiTransport {
       last_synced_at: new Date().toISOString(),
       last_error: null,
     }),
+    getPublicSyncStatus: async (): Promise<SyncStatus> => ({
+      mode: "online",
+      state: "idle",
+      station_code: "WEB",
+      server_url: "",
+      pending_count: 0,
+      conflict_count: 0,
+      last_synced_at: null,
+      last_error: null,
+    }),
     configureOnlineSync: () => desktopOnly("ตั้งค่าเชื่อมต่อ Cloud Sync"),
     switchToOfflineMode: () => desktopOnly("สลับเป็นโหมด Offline"),
     triggerSyncNow: async () => ({
@@ -935,5 +966,234 @@ export function createHttpTransport(): ApiTransport {
     migrationUpload: () => desktopOnly("อัปโหลดข้อมูลย้ายระบบ"),
     migrationVerifyParity: () => desktopOnly("ตรวจสอบความตรงกันหลังย้ายข้อมูล"),
     migrationFinalizeOnline: () => desktopOnly("ยืนยันเปิดโหมด Online"),
+
+    // Custom Rice Milling (v2.1 Phase 4)
+    searchCmCustomers: async (q = "", limit = 20): Promise<CmCustomer[]> => {
+      const rows = await request<Array<Omit<CmCustomer, "id"> & { id: string }>>(
+        "GET",
+        "/api/v1/custom-milling/customers",
+        { query: { q: q || undefined, limit } }
+      );
+      return rows.map((c) => ({ ...c, id: reg.toId(c.id) }));
+    },
+
+    createCmOrder: async (req): Promise<CmOrder> => {
+      const raw = await request<any>("POST", "/api/v1/custom-milling/orders", {
+        body: {
+          customer_id: reg.toUuid(req.customer_id),
+          customer_name: req.customer_name,
+          customer_phone: req.customer_phone ?? "",
+          customer_address: req.customer_address ?? "",
+          product_id: reg.toUuid(req.product_id),
+          rice_variety: req.rice_variety,
+          custody_warehouse_id: reg.toUuid(req.custody_warehouse_id),
+          paddy_bags: req.paddy_bags,
+          paddy_weight_kg: req.paddy_weight_kg ?? null,
+          fee_mode: req.fee_mode,
+          fee_unit: req.fee_unit ?? "per_bag",
+          fee_rate: req.fee_rate ?? 0,
+          remarks: req.remarks ?? "",
+        },
+      });
+      return mapCloudCmOrder(raw);
+    },
+
+    listCmOrders: async (filter): Promise<CmOrder[]> => {
+      const rows = await request<any[]>("GET", "/api/v1/custom-milling/orders", {
+        query: {
+          status: filter?.status || undefined,
+          date_from: filter?.date_from || undefined,
+          date_to: filter?.date_to || undefined,
+          q: filter?.q || undefined,
+          limit: filter?.limit ?? 100,
+          offset: filter?.offset ?? 0,
+        },
+      });
+      return rows.map(mapCloudCmOrder);
+    },
+
+    getCmOrder: async (order_id: number): Promise<CmOrder> => {
+      const uuid = reg.requireUuid(order_id, "ใบฝากสีข้าว");
+      const raw = await request<any>("GET", `/api/v1/custom-milling/orders/${uuid}`);
+      return mapCloudCmOrder(raw);
+    },
+
+    getCmOrderByQr: async (code: string): Promise<CmOrder> => {
+      const raw = await request<any>(
+        "GET",
+        `/api/v1/custom-milling/orders/by-qr/${encodeURIComponent(code)}`
+      );
+      return mapCloudCmOrder(raw);
+    },
+
+    listCmRuns: async (status = null, limit = 50, offset = 0): Promise<CmRun[]> => {
+      const rows = await request<any[]>("GET", "/api/v1/custom-milling/runs", {
+        query: { status: status || undefined, limit, offset },
+      });
+      return rows.map(mapCloudCmRun);
+    },
+
+    createCmRun: async (remarks = ""): Promise<CmRun> => {
+      const raw = await request<any>("POST", "/api/v1/custom-milling/runs", {
+        body: { remarks },
+      });
+      return mapCloudCmRun(raw);
+    },
+
+    getCmRun: async (run_id: number): Promise<CmRun> => {
+      const uuid = reg.requireUuid(run_id, "รอบสีข้าว");
+      const raw = await request<any>("GET", `/api/v1/custom-milling/runs/${uuid}`);
+      return mapCloudCmRun(raw);
+    },
+
+    scanCmBag: async (run_id: number, code: string): Promise<ScanCmBagResponse> => {
+      const runUuid = reg.requireUuid(run_id, "รอบสีข้าว");
+      const raw = await request<any>("POST", `/api/v1/custom-milling/runs/${runUuid}/scan-bag`, {
+        body: { code },
+      });
+      return {
+        bag: mapCloudCmBag(raw.bag),
+        order_id: reg.toId(raw.order_id),
+        order_no: raw.order_no,
+        order_status: raw.order_status,
+        scanned_bags: raw.scanned_bags,
+        total_bags: raw.total_bags,
+      };
+    },
+
+    completeCmRunOrder: async (
+      run_id: number,
+      order_id: number,
+      milled_rice_kg: number,
+      milled_rice_bags = null
+    ): Promise<CmOrder> => {
+      const runUuid = reg.requireUuid(run_id, "รอบสีข้าว");
+      const orderUuid = reg.requireUuid(order_id, "ใบฝากสีข้าว");
+      const raw = await request<any>(
+        "POST",
+        `/api/v1/custom-milling/runs/${runUuid}/orders/${orderUuid}/complete`,
+        { body: { milled_rice_kg, milled_rice_bags } }
+      );
+      return mapCloudCmOrder(raw);
+    },
+
+    closeCmRun: async (run_id: number, req): Promise<CmRun> => {
+      const runUuid = reg.requireUuid(run_id, "รอบสีข้าว");
+      const raw = await request<any>("POST", `/api/v1/custom-milling/runs/${runUuid}/close`, {
+        body: {
+          remarks: req.remarks ?? undefined,
+          byproducts: req.byproducts.map((bp) => ({
+            kind: bp.kind,
+            product_id: reg.toUuid(bp.product_id),
+            product_name: bp.product_name,
+            warehouse_id: reg.toUuid(bp.warehouse_id),
+            quantity_kg: bp.quantity_kg,
+            belongs_to_mill: bp.belongs_to_mill ?? true,
+            note: bp.note ?? "",
+          })),
+        },
+      });
+      return mapCloudCmRun(raw);
+    },
+
+    recordCmPickup: async (order_id: number, req): Promise<CmOrder> => {
+      const orderUuid = reg.requireUuid(order_id, "ใบฝากสีข้าว");
+      const raw = await request<any>(
+        "POST",
+        `/api/v1/custom-milling/orders/${orderUuid}/pickup`,
+        { body: req }
+      );
+      return mapCloudCmOrder(raw);
+    },
+
+    voidCmOrder: async (order_id: number, reason: string): Promise<CmOrder> => {
+      const orderUuid = reg.requireUuid(order_id, "ใบฝากสีข้าว");
+      const raw = await request<any>("POST", `/api/v1/custom-milling/orders/${orderUuid}/void`, {
+        body: { reason },
+      });
+      return mapCloudCmOrder(raw);
+    },
+
+    voidCmRun: async (run_id: number, reason: string): Promise<CmRun> => {
+      const runUuid = reg.requireUuid(run_id, "รอบสีข้าว");
+      const raw = await request<any>("POST", `/api/v1/custom-milling/runs/${runUuid}/void`, {
+        body: { reason },
+      });
+      return mapCloudCmRun(raw);
+    },
+
+    getCmReports: async (date_from = null, date_to = null): Promise<CmReportSummary> => {
+      return request<CmReportSummary>("GET", "/api/v1/custom-milling/reports", {
+        query: {
+          date_from: date_from || undefined,
+          date_to: date_to || undefined,
+        },
+      });
+    },
+
+    getPublicCmStatus: async (public_token: string): Promise<PublicCmStatus> => {
+      return request<PublicCmStatus>(
+        "GET",
+        `/api/v1/public/custom-milling/status/${encodeURIComponent(public_token)}`,
+        { auth: false, retryOn401: false }
+      );
+    },
   };
+
+  function mapCloudCmBag(b: any): CmBag {
+    return {
+      ...b,
+      id: reg.toId(b.id),
+      order_id: reg.toId(b.order_id),
+      run_id: reg.toNullableId(b.run_id),
+    };
+  }
+
+  function mapCloudCmPickup(p: any): CmPickup {
+    return {
+      ...p,
+      id: reg.toId(p.id),
+      order_id: reg.toId(p.order_id),
+    };
+  }
+
+  function mapCloudCmOrder(o: any): CmOrder {
+    return {
+      ...o,
+      id: reg.toId(o.id),
+      customer_id: reg.toNullableId(o.customer_id),
+      product_id: reg.toNullableId(o.product_id),
+      custody_warehouse_id: reg.toNullableId(o.custody_warehouse_id),
+      bags: Array.isArray(o.bags) ? o.bags.map(mapCloudCmBag) : [],
+      pickups: Array.isArray(o.pickups) ? o.pickups.map(mapCloudCmPickup) : [],
+    };
+  }
+
+  function mapCloudCmRunOrder(ro: any): CmRunOrder {
+    return {
+      ...ro,
+      id: reg.toId(ro.id),
+      run_id: reg.toId(ro.run_id),
+      order_id: reg.toId(ro.order_id),
+    };
+  }
+
+  function mapCloudCmByproduct(bp: any): CmByproduct {
+    return {
+      ...bp,
+      id: reg.toId(bp.id),
+      run_id: reg.toId(bp.run_id),
+      product_id: reg.toNullableId(bp.product_id),
+      warehouse_id: reg.toNullableId(bp.warehouse_id),
+    };
+  }
+
+  function mapCloudCmRun(r: any): CmRun {
+    return {
+      ...r,
+      id: reg.toId(r.id),
+      orders: Array.isArray(r.orders) ? r.orders.map(mapCloudCmRunOrder) : [],
+      byproducts: Array.isArray(r.byproducts) ? r.byproducts.map(mapCloudCmByproduct) : [],
+    };
+  }
 }

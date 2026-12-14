@@ -142,6 +142,55 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         description: "ยกเลิกรอบสีข้าวและตีกลับรายการเคลื่อนไหวสต็อกทั้งหมด",
         default_operator: false,
     },
+    // Custom Milling
+    PermissionDef {
+        key: "custom_milling.view",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "ดูคิว ใบฝากสี และสถานะรอบสีข้าว",
+        description: "เข้าหน้าฝากสีข้าว ดูคิวรอสี รายละเอียดใบฝาก และสถานะรอบสี",
+        default_operator: true,
+    },
+    PermissionDef {
+        key: "custom_milling.intake",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "รับฝากสีข้าว ออกคิว และพิมพ์ใบฝาก/Tag ถุง",
+        description: "สร้างใบฝากสีข้าว ออกรหัสคิว และพิมพ์ Tag แยกรายถุง",
+        default_operator: true,
+    },
+    PermissionDef {
+        key: "custom_milling.mill",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "สร้างรอบสี สแกน Tag ถุง และบันทึกผลผลิต",
+        description: "เปิดรอบสีข้าว สแกนถุงเข้าเครื่องสี บันทึกข้าวสาร และปิดรอบผลพลอยได้",
+        default_operator: true,
+    },
+    PermissionDef {
+        key: "custom_milling.pickup",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "สแกน QR ส่งมอบข้าวคืนและรับชำระค่าสี",
+        description: "ยืนยันการรับข้าวสารคืน (ครบหรือบางส่วน) และรับชำระค่าบริการฝากสี",
+        default_operator: true,
+    },
+    PermissionDef {
+        key: "custom_milling.void",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "ยกเลิกใบฝากสีหรือรอบสีข้าว (Void)",
+        description: "ยกเลิกใบฝากสีหรือรอบสีข้าวพร้อมระบุเหตุผลและตีกลับยอดสต็อกทั้งหมด",
+        default_operator: false,
+    },
+    PermissionDef {
+        key: "custom_milling.report",
+        group: "custom_milling",
+        group_label: "ฝากสีข้าว (Custom Milling)",
+        label: "ดูรายงานสรุปและส่งออกข้อมูลฝากสีข้าว",
+        description: "ดูรายงานยอดฝากสี % Yield เฉลี่ย ผลพลอยได้ รายได้ค่าสี และรายการคงค้าง",
+        default_operator: true,
+    },
     // Warehouse
     PermissionDef {
         key: "warehouse.view",
@@ -289,6 +338,39 @@ pub const PERMISSIONS: &[PermissionDef] = &[
 pub struct UserPermissionOverride {
     pub permission_key: String,
     pub effect: String, // "grant" | "deny"
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RolePreset {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub permissions: &'static [&'static str],
+}
+
+pub const ROLE_PRESETS: &[RolePreset] = &[
+    RolePreset {
+        code: "counter_staff",
+        name: "พนักงานเคาน์เตอร์รับฝากสี",
+        description: "รับฝากสีข้าว ออกคิว พิมพ์ใบฝาก/Tag สแกน QR ส่งมอบข้าว และดูรายงานฝากสี",
+        permissions: &[
+            "dashboard.view",
+            "custom_milling.view",
+            "custom_milling.intake",
+            "custom_milling.pickup",
+            "custom_milling.report",
+        ],
+    },
+    RolePreset {
+        code: "miller_staff",
+        name: "พนักงานหน้าเครื่องสี",
+        description: "ดูคิวฝากสี สร้างรอบสี สแกน Tag ถุงข้าว บันทึกข้าวสาร และปิดรอบสี",
+        permissions: &["custom_milling.view", "custom_milling.mill"],
+    },
+];
+
+pub fn role_preset_by_code(code: &str) -> Option<&'static RolePreset> {
+    ROLE_PRESETS.iter().find(|p| p.code == code)
 }
 
 #[derive(Debug, Clone)]
@@ -536,6 +618,51 @@ mod tests {
         assert!(ensure_not_escalating(&operator, &["buy.view".into()]).is_ok());
         assert!(matches!(
             ensure_not_escalating(&operator, &["settings.reset".into()]),
+            Err(CoreError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn test_custom_milling_permissions_and_role_presets() {
+        let cm_keys: Vec<String> = [
+            "custom_milling.view",
+            "custom_milling.intake",
+            "custom_milling.mill",
+            "custom_milling.pickup",
+            "custom_milling.void",
+            "custom_milling.report",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert!(validate_permission_keys(&cm_keys).is_ok());
+
+        for preset in ROLE_PRESETS {
+            let keys: Vec<String> = preset.permissions.iter().map(|s| s.to_string()).collect();
+            assert!(
+                validate_permission_keys(&keys).is_ok(),
+                "Role preset '{}' contains invalid permission",
+                preset.code
+            );
+        }
+
+        let counter = role_preset_by_code("counter_staff").expect("counter_staff preset");
+        let counter_access = ResolvedAccess {
+            is_active: true,
+            must_change_password: false,
+            role_id: 3,
+            role_code: counter.code.into(),
+            role_name: counter.name.into(),
+            is_super_admin: false,
+            effective_permissions: counter.permissions.iter().map(|s| s.to_string()).collect(),
+        };
+        assert!(ensure_not_escalating(&counter_access, &["custom_milling.intake".into()]).is_ok());
+        assert!(matches!(
+            ensure_not_escalating(&counter_access, &["custom_milling.void".into()]),
+            Err(CoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            ensure_not_escalating(&counter_access, &["custom_milling.mill".into()]),
             Err(CoreError::Forbidden(_))
         ));
     }

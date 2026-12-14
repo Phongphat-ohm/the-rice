@@ -6,6 +6,7 @@ interface Props {
   syncingNow: boolean;
   canManageSync: boolean;
   canViewConflicts: boolean;
+  showSyncButton?: boolean;
   onSyncNow: () => void;
   onOpenSyncSettings: (section: "sync" | "conflicts") => void;
 }
@@ -29,6 +30,7 @@ export function SyncStatusBar({
   syncingNow,
   canManageSync,
   canViewConflicts,
+  showSyncButton = true,
   onSyncNow,
   onOpenSyncSettings,
 }: Props) {
@@ -138,18 +140,20 @@ export function SyncStatusBar({
             <span className="hidden sm:inline text-[11px] text-stone-600 font-mono-num">
               ซิงค์ล่าสุด: {formatSyncTime(status.last_synced_at)}
             </span>
-            <button
-              type="button"
-              onClick={onSyncNow}
-              disabled={isSyncing}
-              className="flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition focus-visible:outline-2 focus-visible:outline-amber-700"
-            >
-              <RefreshCw
-                className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              <span>ซิงค์เดี๋ยวนี้</span>
-            </button>
+            {showSyncButton && (
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={isSyncing}
+                className="flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition focus-visible:outline-2 focus-visible:outline-amber-700"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>ซิงค์เดี๋ยวนี้</span>
+              </button>
+            )}
           </>
         )}
         {!isOnline && canManageSync && (

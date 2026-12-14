@@ -247,6 +247,10 @@ pub struct UpsertProductRequest {
 // Warehouse & Stock DTOs
 // ---------------------------------------------------------------------------
 
+fn default_warehouse_kind() -> String {
+    "mill".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Warehouse {
     pub id: i64,
@@ -254,6 +258,8 @@ pub struct Warehouse {
     pub name: String,
     pub location: String,
     pub capacity_tons: f64,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     pub is_active: bool,
     pub created_at: String,
 }
@@ -265,6 +271,8 @@ pub struct UpsertWarehouseRequest {
     pub name: String,
     pub location: String,
     pub capacity_tons: f64,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     pub is_active: bool,
 }
 
@@ -272,6 +280,8 @@ pub struct UpsertWarehouseRequest {
 pub struct WarehouseStockRow {
     pub warehouse_id: i64,
     pub warehouse_name: String,
+    #[serde(default = "default_warehouse_kind")]
+    pub warehouse_kind: String,
     pub product_id: Option<i64>,
     pub product_name: String,
     pub product_category: String,
@@ -475,6 +485,8 @@ pub struct MillingRevision {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MillingBatch {
     pub id: i64,
+    #[serde(default)]
+    pub run_id: Option<i64>,
     pub batch_no: String,
     pub status: String,
     pub started_at: String,
@@ -518,6 +530,8 @@ pub struct MillingOutputRowReq {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StartMillingBatchRequest {
+    #[serde(default)]
+    pub run_id: Option<i64>,
     pub inputs: Vec<MillingInputRowReq>,
     pub outputs: Option<Vec<MillingOutputRowReq>>,
     pub remarks: String,

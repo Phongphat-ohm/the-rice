@@ -20,6 +20,7 @@ pub struct WebFeatureCapabilities {
     pub warehouses: bool,
     pub stock_adjust: bool,
     pub milling: bool,
+    pub custom_milling: bool,
     pub settings: bool,
     pub users: bool,
     pub exports: bool,
@@ -43,6 +44,7 @@ impl WebFeatureCapabilities {
             warehouses: web_write_enabled,
             stock_adjust: false,
             milling: false,
+            custom_milling: web_write_enabled,
             settings: web_write_enabled,
             users: false,
             exports: true,
@@ -105,6 +107,7 @@ mod tests {
         assert!(!caps.payments);
         assert!(!caps.master);
         assert!(!caps.warehouses);
+        assert!(!caps.custom_milling);
         assert!(!caps.settings);
         assert!(caps.exports);
     }
@@ -119,6 +122,7 @@ mod tests {
         assert!(caps.settings);
         assert!(!caps.stock_adjust);
         assert!(!caps.milling);
+        assert!(caps.custom_milling);
         assert!(!caps.users);
         assert!(caps.exports);
     }

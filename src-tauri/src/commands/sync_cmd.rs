@@ -99,6 +99,25 @@ pub fn get_sync_status(state: State<AppState>) -> AppResult<SyncStatusPayload> {
     Ok(status)
 }
 
+/// Unauthenticated minimal connection status for the Tauri Login screen.
+/// Redacts `server_url` so no internal server endpoint is exposed before login.
+#[tauri::command]
+pub fn get_public_sync_status(state: State<AppState>) -> AppResult<SyncStatusPayload> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let prev = state
+        .sync_status
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let mut status = compute_sync_status(&conn, &prev.state, prev.last_synced_at, prev.last_error);
+    status.server_url.clear();
+    Ok(status)
+}
+
 #[tauri::command]
 pub async fn configure_online_sync(
     app: AppHandle,
@@ -309,7 +328,8 @@ pub async fn trigger_sync_now(
     let now = Local::now().to_rfc3339();
     let status = {
         let conn = open_connection(&db_path)?;
-        compute_sync_status(&conn, "idle", Some(now), None)
+        let next_state = if outcome.last_error.is_some() { "error" } else { "idle" };
+        compute_sync_status(&conn, next_state, Some(now), outcome.last_error.clone())
     };
     if let Ok(mut g) = state.sync_status.lock() {
         *g = status.clone();
@@ -628,7 +648,8 @@ pub async fn resync_from_cloud(
     let now = Local::now().to_rfc3339();
     let status = {
         let conn = open_connection(&db_path)?;
-        compute_sync_status(&conn, "idle", Some(now), None)
+        let next_state = if outcome.last_error.is_some() { "error" } else { "idle" };
+        compute_sync_status(&conn, next_state, Some(now), outcome.last_error.clone())
     };
     if let Ok(mut g) = state.sync_status.lock() {
         *g = status.clone();

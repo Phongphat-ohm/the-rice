@@ -14,6 +14,7 @@ import {
 } from "./env.mjs";
 import { buildComposeArgs, checkPortAvailable, runSystemPreflight } from "./docker.mjs";
 import { getLanIps } from "./network.mjs";
+import { resolveEnvForUpdateMode } from "./operations.mjs";
 
 test("buildDatabaseUrl encodes special characters in credentials", () => {
   const url = buildDatabaseUrl({
@@ -157,4 +158,34 @@ test("runSystemPreflight returns structured checks including node and project_fi
 test("checkPortAvailable resolves cleanly on ephemeral port 0", async () => {
   const res = await checkPortAvailable(0);
   assert.equal(res.available, true);
+});
+
+test("resolveEnvForUpdateMode switches cleanly between github prebuilt and local build", () => {
+  const fromLocalToGithub = resolveEnvForUpdateMode(
+    {
+      IMAGE_SOURCE: "build",
+      API_IMAGE: "the-rice-api:local",
+      WEB_IMAGE: "the-rice-web:local",
+    },
+    "github"
+  );
+  assert.equal(fromLocalToGithub.IMAGE_SOURCE, "prebuilt");
+  assert.equal(fromLocalToGithub.API_IMAGE, "ghcr.io/phongphat-ohm/the-rice-api:latest");
+  assert.equal(fromLocalToGithub.WEB_IMAGE, "ghcr.io/phongphat-ohm/the-rice-web:latest");
+
+  const fromGithubToLocal = resolveEnvForUpdateMode(fromLocalToGithub, "normal");
+  assert.equal(fromGithubToLocal.IMAGE_SOURCE, "build");
+  assert.equal(fromGithubToLocal.API_IMAGE, "the-rice-api:local");
+  assert.equal(fromGithubToLocal.WEB_IMAGE, "the-rice-web:local");
+
+  const customRegistryKept = resolveEnvForUpdateMode(
+    {
+      IMAGE_SOURCE: "prebuilt",
+      API_IMAGE: "ghcr.io/custom-org/the-rice-api:v2",
+      WEB_IMAGE: "ghcr.io/custom-org/the-rice-web:v2",
+    },
+    "github"
+  );
+  assert.equal(customRegistryKept.API_IMAGE, "ghcr.io/custom-org/the-rice-api:v2");
+  assert.equal(customRegistryKept.WEB_IMAGE, "ghcr.io/custom-org/the-rice-web:v2");
 });

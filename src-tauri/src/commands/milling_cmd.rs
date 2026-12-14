@@ -188,7 +188,7 @@ fn fetch_revisions_for_batch(conn: &Connection, batch_id: i64) -> AppResult<Vec<
 fn fetch_batch_by_id(conn: &Connection, batch_id: i64) -> AppResult<MillingBatch> {
     let mut batch = conn
         .query_row(
-            "SELECT id, batch_no, status, started_at, completed_at,
+            "SELECT id, run_id, batch_no, status, started_at, completed_at,
                     total_input_kg, total_output_kg, milled_rice_kg,
                     loss_kg, loss_percent, yield_percent, milled_rice_percent,
                     remarks, void_reason, voided_by, voided_at,
@@ -199,24 +199,25 @@ fn fetch_batch_by_id(conn: &Connection, batch_id: i64) -> AppResult<MillingBatch
             |r| {
                 Ok(MillingBatch {
                     id: r.get(0)?,
-                    batch_no: r.get(1)?,
-                    status: r.get(2)?,
-                    started_at: r.get(3)?,
-                    completed_at: r.get(4)?,
-                    total_input_kg: r.get(5)?,
-                    total_output_kg: r.get(6)?,
-                    milled_rice_kg: r.get(7)?,
-                    loss_kg: r.get(8)?,
-                    loss_percent: r.get(9)?,
-                    yield_percent: r.get(10)?,
-                    milled_rice_percent: r.get(11)?,
-                    remarks: r.get(12)?,
-                    void_reason: r.get(13)?,
-                    voided_by: r.get(14)?,
-                    voided_at: r.get(15)?,
-                    created_by: r.get(16)?,
-                    created_at: r.get(17)?,
-                    updated_at: r.get(18)?,
+                    run_id: r.get(1)?,
+                    batch_no: r.get(2)?,
+                    status: r.get(3)?,
+                    started_at: r.get(4)?,
+                    completed_at: r.get(5)?,
+                    total_input_kg: r.get(6)?,
+                    total_output_kg: r.get(7)?,
+                    milled_rice_kg: r.get(8)?,
+                    loss_kg: r.get(9)?,
+                    loss_percent: r.get(10)?,
+                    yield_percent: r.get(11)?,
+                    milled_rice_percent: r.get(12)?,
+                    remarks: r.get(13)?,
+                    void_reason: r.get(14)?,
+                    voided_by: r.get(15)?,
+                    voided_at: r.get(16)?,
+                    created_by: r.get(17)?,
+                    created_at: r.get(18)?,
+                    updated_at: r.get(19)?,
                     inputs: Vec::new(),
                     outputs: Vec::new(),
                     revisions: Vec::new(),
@@ -241,6 +242,21 @@ fn start_milling_batch_inner(
         return Err(AppError::Validation(
             "กรุณาเลือกรายการข้าวเปลือกที่เบิกเข้าสีอย่างน้อย 1 รายการ".into(),
         ));
+    }
+
+    if let Some(rid) = req.run_id {
+        let run_status: String = tx
+            .query_row(
+                "SELECT status FROM custom_milling_runs WHERE id = ?1",
+                params![rid],
+                |r| r.get(0),
+            )
+            .map_err(|_| AppError::NotFound(format!("ไม่พบรอบสีรหัส {rid}")))?;
+        if run_status != "open" {
+            return Err(AppError::Validation(
+                "รอบสีนี้ไม่ได้อยู่ในสถานะเปิดใช้งาน ไม่สามารถผูกการเบิกสต๊อกโรงสีได้".into(),
+            ));
+        }
     }
 
     let mut resolved_inputs = Vec::with_capacity(req.inputs.len());
@@ -354,12 +370,13 @@ fn start_milling_batch_inner(
 
     tx.execute(
         "INSERT INTO milling_batches (
-            batch_no, status, started_at, completed_at,
+            run_id, batch_no, status, started_at, completed_at,
             total_input_kg, total_output_kg, milled_rice_kg,
             loss_kg, loss_percent, yield_percent, milled_rice_percent,
             remarks, created_by, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
+            req.run_id,
             batch_no,
             status,
             now,
@@ -591,7 +608,7 @@ fn complete_milling_batch_inner(
     Ok(after)
 }
 
-fn void_milling_batch_inner(
+pub(crate) fn void_milling_batch_inner(
     tx: &Connection,
     admin: &crate::security::auth::SessionUser,
     batch_id: i64,
@@ -1244,7 +1261,7 @@ pub fn list_milling_batches(
     }
 
     let mut sql = String::from(
-        "SELECT id, batch_no, status, started_at, completed_at,
+        "SELECT id, run_id, batch_no, status, started_at, completed_at,
                 total_input_kg, total_output_kg, milled_rice_kg,
                 loss_kg, loss_percent, yield_percent, milled_rice_percent,
                 remarks, void_reason, voided_by, voided_at,
@@ -1288,24 +1305,25 @@ pub fn list_milling_batches(
         .query_map(rusqlite::params_from_iter(values), |r| {
             Ok(MillingBatch {
                 id: r.get(0)?,
-                batch_no: r.get(1)?,
-                status: r.get(2)?,
-                started_at: r.get(3)?,
-                completed_at: r.get(4)?,
-                total_input_kg: r.get(5)?,
-                total_output_kg: r.get(6)?,
-                milled_rice_kg: r.get(7)?,
-                loss_kg: r.get(8)?,
-                loss_percent: r.get(9)?,
-                yield_percent: r.get(10)?,
-                milled_rice_percent: r.get(11)?,
-                remarks: r.get(12)?,
-                void_reason: r.get(13)?,
-                voided_by: r.get(14)?,
-                voided_at: r.get(15)?,
-                created_by: r.get(16)?,
-                created_at: r.get(17)?,
-                updated_at: r.get(18)?,
+                run_id: r.get(1)?,
+                batch_no: r.get(2)?,
+                status: r.get(3)?,
+                started_at: r.get(4)?,
+                completed_at: r.get(5)?,
+                total_input_kg: r.get(6)?,
+                total_output_kg: r.get(7)?,
+                milled_rice_kg: r.get(8)?,
+                loss_kg: r.get(9)?,
+                loss_percent: r.get(10)?,
+                yield_percent: r.get(11)?,
+                milled_rice_percent: r.get(12)?,
+                remarks: r.get(13)?,
+                void_reason: r.get(14)?,
+                voided_by: r.get(15)?,
+                voided_at: r.get(16)?,
+                created_by: r.get(17)?,
+                created_at: r.get(18)?,
+                updated_at: r.get(19)?,
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 revisions: Vec::new(),
@@ -1452,6 +1470,7 @@ mod tests {
     fn strict_stock_blocks_over_withdrawal_including_duplicate_rows() {
         let (conn, admin, wh1, _) = setup_test_db();
         let req = StartMillingBatchRequest {
+            run_id: None,
             inputs: vec![
                 MillingInputRowReq {
                     warehouse_id: wh1,
@@ -1489,6 +1508,7 @@ mod tests {
             &admin.username,
             &admin,
             StartMillingBatchRequest {
+                run_id: None,
                 inputs: vec![MillingInputRowReq {
                     warehouse_id: wh1,
                     product_id: Some(1),
@@ -1584,6 +1604,7 @@ mod tests {
             &admin.username,
             &admin,
             StartMillingBatchRequest {
+                run_id: None,
                 inputs: vec![MillingInputRowReq {
                     warehouse_id: wh1,
                     product_id: Some(1),

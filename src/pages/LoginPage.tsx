@@ -18,12 +18,14 @@ import {
 } from "lucide-react";
 import { api, useCapabilities } from "../lib/api";
 import { swal } from "../lib/swal";
-import type { SessionUser } from "../types/models";
+import type { SessionUser, SyncStatus } from "../types/models";
 import { TitleBar } from "../components/TitleBar";
+import { SyncStatusBar } from "../components/SyncStatusBar";
 import { AppLogo } from "../components/AppLogo";
 import { Spinner } from "../components/Loading";
 
 interface Props {
+  syncStatus?: SyncStatus;
   onLoginSuccess: (user: SessionUser) => void;
 }
 
@@ -54,7 +56,7 @@ const MOCKUP_NAV_ITEMS = [
   { icon: BarChart3, label: "รายงาน", active: false },
 ] as const;
 
-export function LoginPage({ onLoginSuccess }: Props) {
+export function LoginPage({ syncStatus, onLoginSuccess }: Props) {
   const caps = useCapabilities();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -372,16 +374,31 @@ export function LoginPage({ onLoginSuccess }: Props) {
               </form>
             </div>
 
-            <div className="mt-5 flex items-center justify-center gap-2 text-xs text-stone-600">
+            <div className="mt-5 flex items-center justify-center gap-2 text-xs text-stone-500">
               <ShieldCheck
                 aria-hidden="true"
                 className="h-3.5 w-3.5 shrink-0 text-amber-700"
               />
-              <span>พัฒนาโดย the dev studio</span>
+              <span>
+                สร้างโดย{" "}
+                <span className="font-semibold text-stone-800">The DEV Studio</span>
+              </span>
             </div>
           </div>
         </section>
       </main>
+
+      {caps.isDesktop && syncStatus && (
+        <SyncStatusBar
+          status={syncStatus}
+          syncingNow={false}
+          canManageSync={false}
+          canViewConflicts={false}
+          showSyncButton={false}
+          onSyncNow={() => {}}
+          onOpenSyncSettings={() => {}}
+        />
+      )}
     </div>
   );
 }

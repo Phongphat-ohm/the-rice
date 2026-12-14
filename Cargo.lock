@@ -5108,7 +5108,7 @@ dependencies = [
 
 [[package]]
 name = "the-rice"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "chrono",
@@ -5129,7 +5129,7 @@ dependencies = [
 
 [[package]]
 name = "the-rice-core"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "chrono",
@@ -5142,7 +5142,7 @@ dependencies = [
 
 [[package]]
 name = "the-rice-server"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",

@@ -107,6 +107,7 @@ pub struct SyncCycleOutcome {
     pub conflict_count: usize,
     pub touched_tables: Vec<String>,
     pub latest_seq: i64,
+    pub last_error: Option<String>,
 }
 
 async fn ensure_fresh_access_token(
@@ -165,11 +166,12 @@ fn read_pending_outbox_batch(db_path: &Path) -> AppResult<Vec<CloudPushEvent>> {
 fn record_push_results(
     db_path: &Path,
     results: Vec<CloudPushEventResult>,
-) -> AppResult<(usize, usize)> {
+) -> AppResult<(usize, usize, Option<String>)> {
     let conn = open_connection(db_path)?;
     let now = Local::now().to_rfc3339();
     let mut pushed = 0usize;
     let mut conflicts = 0usize;
+    let mut last_rejected_reason: Option<String> = None;
 
     for res in results {
         match res {
@@ -226,15 +228,59 @@ fn record_push_results(
                 }
                 conflicts += 1;
             }
-            CloudPushEventResult::Rejected { event_id, .. } => {
+            CloudPushEventResult::Rejected { event_id, reason } => {
                 conn.execute(
                     "UPDATE sync_outbox SET retry_count = retry_count + 1 WHERE event_id = ?1",
                     params![event_id],
                 )?;
+                let meta_row: Option<(String, String, String, i64)> = conn
+                    .query_row(
+                        "SELECT entity_table, entity_uuid, payload_json, retry_count
+                         FROM sync_outbox WHERE event_id = ?1",
+                        params![event_id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .ok();
+                if let Some((entity_table, entity_uuid, incoming_json, retries)) = meta_row {
+                    if retries >= 3 {
+                        // Permanently rejected by server: move to sync_conflicts so it stops
+                        // sticking pending_count forever and admin can inspect/dismiss it.
+                        conn.execute(
+                            "UPDATE sync_outbox SET pushed_at = ?1 WHERE event_id = ?2",
+                            params![now, event_id],
+                        )?;
+                        let exists: bool = conn
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM sync_conflicts WHERE event_id = ?1)",
+                                params![event_id],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(false);
+                        if !exists {
+                            conn.execute(
+                                "INSERT INTO sync_conflicts (
+                                    event_id, entity_table, entity_uuid, local_json, incoming_json,
+                                    reason, status, resolution, created_at
+                                 ) VALUES (?1, ?2, ?3, '{}', ?4, ?5, 'pending', '{}', ?6)",
+                                params![
+                                    event_id,
+                                    entity_table,
+                                    entity_uuid,
+                                    incoming_json,
+                                    format!("ซิงค์ถูกปฏิเสธจากเซิร์ฟเวอร์: {reason}"),
+                                    now
+                                ],
+                            )?;
+                        }
+                        conflicts += 1;
+                    } else if last_rejected_reason.is_none() {
+                        last_rejected_reason = Some(reason);
+                    }
+                }
             }
         }
     }
-    Ok((pushed, conflicts))
+    Ok((pushed, conflicts, last_rejected_reason))
 }
 
 /// Runs one full Push + Pull cycle against `the-rice-server`.
@@ -255,6 +301,7 @@ pub async fn run_sync_cycle(
             conflict_count: 0,
             touched_tables: vec![],
             latest_seq: cfg.last_pulled_cursor,
+            last_error: None,
         });
     }
 
@@ -266,6 +313,7 @@ pub async fn run_sync_cycle(
     let mut total_pushed = 0usize;
     let mut total_conflicts = 0usize;
     let mut latest_seq = cfg.last_pulled_cursor;
+    let mut last_rejected_error: Option<String> = None;
 
     // 1. Drain pending outbox in batches of 100
     loop {
@@ -294,11 +342,14 @@ pub async fn run_sync_cycle(
             latest_seq = push_res.latest_seq;
         }
 
-        let (p, c) = record_push_results(db_path, push_res.results)?;
+        let (p, c, rej_err) = record_push_results(db_path, push_res.results)?;
         total_pushed += p;
         total_conflicts += c;
+        if last_rejected_error.is_none() && rej_err.is_some() {
+            last_rejected_error = rej_err;
+        }
 
-        if batch_len < 100 {
+        if batch_len < 100 || (p == 0 && c == 0) {
             break;
         }
     }
@@ -366,6 +417,7 @@ pub async fn run_sync_cycle(
         conflict_count: total_conflicts,
         touched_tables,
         latest_seq,
+        last_error: last_rejected_error,
     })
 }
 
@@ -474,11 +526,17 @@ pub fn spawn_sync_worker(
                     backoff_secs = 2;
                     last_synced_at = Some(Local::now().to_rfc3339());
                     if let Ok(conn) = open_connection(&db_path) {
-                        let idle = compute_sync_status(&conn, "idle", last_synced_at.clone(), None);
+                        let next_state = if outcome.last_error.is_some() { "error" } else { "idle" };
+                        let status = compute_sync_status(
+                            &conn,
+                            next_state,
+                            last_synced_at.clone(),
+                            outcome.last_error.clone(),
+                        );
                         if let Ok(mut g) = shared_status.lock() {
-                            *g = idle.clone();
+                            *g = status.clone();
                         }
-                        let _ = app_handle.emit("sync:status", &idle);
+                        let _ = app_handle.emit("sync:status", &status);
                     }
 
                     if outcome.pulled_count > 0 && !outcome.touched_tables.is_empty() {

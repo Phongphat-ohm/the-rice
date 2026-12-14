@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use the_rice_core::auth::validate_permission_keys;
+use the_rice_core::custom_milling::CustomMillingOrderStatus;
 use the_rice_core::sync_rules::{
-    evaluate_append_only, evaluate_lww_conflict, evaluate_ticket_sync_conflict, ConflictDecision,
-    PaymentStatus, TicketStatus, TicketSyncSnapshot,
+    evaluate_append_only, evaluate_cm_order_sync_conflict, evaluate_lww_conflict,
+    evaluate_ticket_sync_conflict, ConflictDecision, CustomMillingOrderSyncSnapshot, PaymentStatus,
+    TicketStatus, TicketSyncSnapshot,
 };
 use uuid::Uuid;
 
@@ -211,13 +213,84 @@ pub fn authorize_push_event(auth: &AuthContext, ev: &PushEvent) -> Result<(), St
                 "milling_in" | "milling_out" => {
                     auth.has_any_permission(&["milling.create", "milling.edit"])
                 }
-                "void_reversal" => {
-                    auth.has_any_permission(&["buy.void", "sell.void", "milling.void"])
-                }
+                "void_reversal" => auth.has_any_permission(&[
+                    "buy.void",
+                    "sell.void",
+                    "milling.void",
+                    "custom_milling.void",
+                ]),
+                "in" | "out" => auth.has_any_permission(&[
+                    "buy.create",
+                    "sell.create",
+                    "milling.create",
+                    "milling.edit",
+                    "custom_milling.intake",
+                    "custom_milling.mill",
+                    "custom_milling.pickup",
+                ]),
                 _ => false,
             };
             if !allowed {
                 return Err(format!("ไม่มีสิทธิ์บันทึกรายการสต็อกประเภท '{mv_type}'"));
+            }
+            Ok(())
+        }
+        "custom_milling_customers" => {
+            if !auth.has_any_permission(&["custom_milling.intake", "custom_milling.pickup"]) {
+                return Err("ต้องมีสิทธิ์รับฝากสีข้าว (custom_milling.intake)".into());
+            }
+            Ok(())
+        }
+        "custom_milling_orders" => {
+            let status = str_field(p, "status").unwrap_or_else(|| "queued".into());
+            let allowed = match status.as_str() {
+                "voided" => auth.has_permission("custom_milling.void"),
+                "milling" | "ready" => auth.has_permission("custom_milling.mill"),
+                "partial_pickup" | "picked_up" => auth.has_permission("custom_milling.pickup"),
+                _ => auth.has_permission("custom_milling.intake"),
+            };
+            if !allowed {
+                return Err(format!(
+                    "ไม่มีสิทธิ์ซิงค์ใบฝากสีข้าวในสถานะ '{status}'"
+                ));
+            }
+            Ok(())
+        }
+        "custom_milling_bags" => {
+            let status = str_field(p, "status").unwrap_or_else(|| "waiting".into());
+            let allowed = match status.as_str() {
+                "voided" => auth.has_permission("custom_milling.void"),
+                "scanned" | "milled" => auth.has_permission("custom_milling.mill"),
+                _ => auth.has_permission("custom_milling.intake"),
+            };
+            if !allowed {
+                return Err(format!(
+                    "ไม่มีสิทธิ์ซิงค์ถุงข้าวฝากสีในสถานะ '{status}'"
+                ));
+            }
+            Ok(())
+        }
+        "custom_milling_runs" => {
+            let status = str_field(p, "status").unwrap_or_else(|| "open".into());
+            let allowed = if status == "voided" {
+                auth.has_permission("custom_milling.void")
+            } else {
+                auth.has_permission("custom_milling.mill")
+            };
+            if !allowed {
+                return Err("ต้องมีสิทธิ์จัดการรอบสีข้าวฝากสี (custom_milling.mill)".into());
+            }
+            Ok(())
+        }
+        "custom_milling_run_orders" | "custom_milling_byproducts" => {
+            if !auth.has_permission("custom_milling.mill") {
+                return Err("ต้องมีสิทธิ์จัดการรอบสีข้าวฝากสี (custom_milling.mill)".into());
+            }
+            Ok(())
+        }
+        "custom_milling_pickups" => {
+            if !auth.has_permission("custom_milling.pickup") {
+                return Err("ต้องมีสิทธิ์ส่งมอบข้าวฝากสี (custom_milling.pickup)".into());
             }
             Ok(())
         }
@@ -280,6 +353,19 @@ pub fn filter_pull_event(
             }
         }
         "milling_batches" | "milling_revisions" => auth.has_permission("milling.view"),
+        "custom_milling_customers"
+        | "custom_milling_orders"
+        | "custom_milling_runs"
+        | "custom_milling_bags"
+        | "custom_milling_run_orders"
+        | "custom_milling_byproducts"
+        | "custom_milling_pickups" => auth.has_any_permission(&[
+            "custom_milling.view",
+            "custom_milling.intake",
+            "custom_milling.mill",
+            "custom_milling.pickup",
+            "custom_milling.report",
+        ]),
         "roles" => auth.has_any_permission(&["settings.roles", "settings.users"]),
         "users" => auth.has_permission("settings.users"),
         "audit_logs" => auth.has_permission("settings.audit"),
@@ -539,6 +625,15 @@ async fn process_single_event(
         "roles" => apply_role(&mut tx, mill_id, &origin, ev).await?,
         "users" => apply_user(&mut tx, mill_id, &origin, ev).await?,
         "app_settings" => apply_app_settings(&mut tx, mill_id, &origin, ev).await?,
+
+        // Custom Rice Milling (v2.1 Phase 3)
+        "custom_milling_customers" => apply_cm_customer(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_orders" => apply_cm_order(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_runs" => apply_cm_run(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_bags" => apply_cm_bag(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_run_orders" => apply_cm_run_order(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_byproducts" => apply_cm_byproduct(&mut tx, mill_id, &origin, ev).await?,
+        "custom_milling_pickups" => apply_cm_pickup(&mut tx, mill_id, &origin, ev).await?,
 
         other => PushEventResult::Rejected {
             event_id: ev.event_id,
@@ -1153,22 +1248,24 @@ async fn apply_milling_batch(
     let created_by = str_field(p, "created_by").unwrap_or_else(|| "sync".into());
     let updated_at = opt_ts(p, "updated_at")?.unwrap_or_else(Utc::now);
     let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+    let run_id = opt_uuid(p, "run_id")?;
 
     sqlx::query(
         "INSERT INTO milling_batches (
-            id, mill_id, batch_no, status, started_at, completed_at,
+            id, mill_id, run_id, batch_no, status, started_at, completed_at,
             total_input_kg, total_output_kg, milled_rice_kg, loss_kg,
             loss_percent, yield_percent, milled_rice_percent, remarks,
             void_reason, voided_by, voided_at, created_by,
             version, updated_at, synced_at, origin_device_id, created_at
          ) VALUES (
-            $1, $2, $3, $4, $5, $6,
+            $1, $2, $23, $3, $4, $5, $6,
             $7::FLOAT8::NUMERIC, $8::FLOAT8::NUMERIC, $9::FLOAT8::NUMERIC, $10::FLOAT8::NUMERIC,
             $11::FLOAT8::NUMERIC, $12::FLOAT8::NUMERIC, $13::FLOAT8::NUMERIC, $14,
             $15, $16, $17, $18,
             $19, $20, now(), $21, $22
          )
          ON CONFLICT (id) DO UPDATE SET
+            run_id = COALESCE(EXCLUDED.run_id, milling_batches.run_id),
             status = EXCLUDED.status,
             completed_at = EXCLUDED.completed_at,
             total_input_kg = EXCLUDED.total_input_kg,
@@ -1210,6 +1307,7 @@ async fn apply_milling_batch(
     .bind(updated_at)
     .bind(origin)
     .bind(created_at)
+    .bind(run_id)
     .execute(&mut **tx)
     .await?;
 
@@ -1366,6 +1464,9 @@ async fn apply_warehouse(
     let name = req_str(p, "name")?;
     let location = str_field(p, "location").unwrap_or_default();
     let capacity_tons = f64_field(p, "capacity_tons").unwrap_or(0.0);
+    let warehouse_kind = str_field(p, "warehouse_kind")
+        .filter(|k| k == "mill" || k == "custody")
+        .unwrap_or_else(|| "mill".into());
     let is_active = bool_field(p, "is_active").unwrap_or(true);
     let version = i64_field(p, "version").unwrap_or(1) as i32;
     let deleted_at = opt_ts(p, "deleted_at")?;
@@ -1373,14 +1474,15 @@ async fn apply_warehouse(
 
     sqlx::query(
         "INSERT INTO warehouses (
-            id, mill_id, code, name, location, capacity_tons,
+            id, mill_id, code, name, location, capacity_tons, warehouse_kind,
             is_active, version, updated_at, deleted_at, synced_at, origin_device_id, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6::FLOAT8::NUMERIC, $7, $8, $9, $10, now(), $11, $12)
+         ) VALUES ($1, $2, $3, $4, $5, $6::FLOAT8::NUMERIC, $7, $8, $9, $10, $11, now(), $12, $13)
          ON CONFLICT (id) DO UPDATE SET
             code = EXCLUDED.code,
             name = EXCLUDED.name,
             location = EXCLUDED.location,
             capacity_tons = EXCLUDED.capacity_tons,
+            warehouse_kind = EXCLUDED.warehouse_kind,
             is_active = EXCLUDED.is_active,
             version = GREATEST(warehouses.version, EXCLUDED.version),
             updated_at = EXCLUDED.updated_at,
@@ -1395,6 +1497,7 @@ async fn apply_warehouse(
     .bind(&name)
     .bind(&location)
     .bind(capacity_tons)
+    .bind(&warehouse_kind)
     .bind(is_active)
     .bind(version)
     .bind(updated_at)
@@ -1907,6 +2010,757 @@ fn opt_ts(v: &Value, key: &str) -> ServerResult<Option<DateTime<Utc>>> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 4. Custom Rice Milling (v2.1 Phase 3) Sync Handlers
+// ---------------------------------------------------------------------------
+
+async fn apply_cm_customer(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let p = &ev.payload;
+    let updated_at = opt_ts(p, "updated_at")?.unwrap_or_else(Utc::now);
+    if !check_lww(tx, "custom_milling_customers", mill_id, ev.entity_uuid, updated_at, origin).await? {
+        return Ok(PushEventResult::Duplicate {
+            event_id: ev.event_id,
+            seq: None,
+        });
+    }
+
+    let full_name = req_str(p, "full_name")?;
+    let phone = str_field(p, "phone").unwrap_or_default();
+    let phone_norm = str_field(p, "phone_normalized")
+        .unwrap_or_else(|| phone.chars().filter(|c| c.is_ascii_digit()).collect());
+    let address = str_field(p, "address").unwrap_or_default();
+    let note = str_field(p, "note").unwrap_or_default();
+    let is_active = bool_field(p, "is_active").unwrap_or(true);
+    let version = i64_field(p, "version").unwrap_or(1) as i32;
+    let deleted_at = opt_ts(p, "deleted_at")?;
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_customers (
+            id, mill_id, full_name, phone, phone_normalized, address, note,
+            is_active, version, updated_at, deleted_at, synced_at, origin_device_id, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), $12, $13)
+         ON CONFLICT (id) DO UPDATE SET
+            full_name = EXCLUDED.full_name,
+            phone = EXCLUDED.phone,
+            phone_normalized = EXCLUDED.phone_normalized,
+            address = EXCLUDED.address,
+            note = EXCLUDED.note,
+            is_active = EXCLUDED.is_active,
+            version = GREATEST(custom_milling_customers.version, EXCLUDED.version),
+            updated_at = EXCLUDED.updated_at,
+            deleted_at = EXCLUDED.deleted_at,
+            synced_at = now(),
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE custom_milling_customers.mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(&full_name)
+    .bind(&phone)
+    .bind(&phone_norm)
+    .bind(&address)
+    .bind(&note)
+    .bind(is_active)
+    .bind(version)
+    .bind(updated_at)
+    .bind(deleted_at)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_customers",
+        ev.entity_uuid,
+        &ev.operation,
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_order(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let p = &ev.payload;
+    let order_no = req_str(p, "order_no")?;
+    let public_token = req_str(p, "public_token")?;
+    let incoming_status = CustomMillingOrderStatus::from_str(
+        &str_field(p, "status").unwrap_or_else(|| "queued".into()),
+    )?;
+    let incoming_version = i64_field(p, "version").unwrap_or(1);
+    let incoming_milled_kg = f64_field(p, "milled_rice_kg").unwrap_or(0.0);
+    let incoming_picked_kg = f64_field(p, "picked_up_kg").unwrap_or(0.0);
+
+    // Check existing order for State Machine / Conflict Queue policy
+    let existing = sqlx::query(
+        "SELECT status, version, milled_rice_kg::FLOAT8 AS milled_rice_kg,
+                picked_up_kg::FLOAT8 AS picked_up_kg, origin_device_id,
+                row_to_json(custom_milling_orders.*) AS snap
+         FROM custom_milling_orders
+         WHERE id = $1 AND mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if let Some(row) = existing {
+        let local_snap = CustomMillingOrderSyncSnapshot {
+            status: CustomMillingOrderStatus::from_str(row.get("status"))?,
+            version: row.get::<i32, _>("version") as i64,
+            milled_rice_kg: row.get("milled_rice_kg"),
+            picked_up_kg: row.get("picked_up_kg"),
+            origin_device_id: row.get("origin_device_id"),
+        };
+        let incoming_snap = CustomMillingOrderSyncSnapshot {
+            status: incoming_status,
+            version: incoming_version,
+            milled_rice_kg: incoming_milled_kg,
+            picked_up_kg: incoming_picked_kg,
+            origin_device_id: origin.to_string(),
+        };
+        match evaluate_cm_order_sync_conflict(&local_snap, &incoming_snap) {
+            ConflictDecision::IgnoreDuplicate => {
+                return Ok(PushEventResult::Duplicate {
+                    event_id: ev.event_id,
+                    seq: None,
+                });
+            }
+            ConflictDecision::Conflict { reason } => {
+                let conflict_id = Uuid::now_v7();
+                let local_json: Value = row.get("snap");
+                sqlx::query(
+                    "INSERT INTO sync_conflicts (
+                        id, mill_id, event_id, entity_table, entity_uuid,
+                        local_json, incoming_json, reason, status
+                     ) VALUES ($1, $2, $3, 'custom_milling_orders', $4, $5, $6, $7, 'pending')
+                     ON CONFLICT (mill_id, event_id) DO NOTHING",
+                )
+                .bind(conflict_id)
+                .bind(mill_id)
+                .bind(ev.event_id)
+                .bind(ev.entity_uuid)
+                .bind(local_json)
+                .bind(p)
+                .bind(&reason)
+                .execute(&mut **tx)
+                .await?;
+                return Ok(PushEventResult::Conflict {
+                    event_id: ev.event_id,
+                    conflict_id,
+                    reason,
+                });
+            }
+            ConflictDecision::Apply => {}
+        }
+    }
+
+    let customer_id = resolve_existing_fk(
+        tx,
+        "custom_milling_customers",
+        mill_id,
+        opt_uuid(p, "customer_id")?,
+    )
+    .await?;
+    let product_id = resolve_existing_fk(tx, "products", mill_id, opt_uuid(p, "product_id")?).await?;
+    let custody_wh_id = resolve_existing_fk(
+        tx,
+        "warehouses",
+        mill_id,
+        opt_uuid(p, "custody_warehouse_id")?,
+    )
+    .await?;
+
+    let queue_code = str_field(p, "queue_code").unwrap_or_default();
+    let customer_name = str_field(p, "customer_name_snapshot").unwrap_or_default();
+    let customer_phone = str_field(p, "customer_phone_snapshot").unwrap_or_default();
+    let rice_variety = str_field(p, "rice_variety_snapshot").unwrap_or_default();
+    let custody_wh_name = str_field(p, "custody_warehouse_name_snapshot").unwrap_or_default();
+    let paddy_bags = i64_field(p, "paddy_bags").unwrap_or(1).max(1) as i32;
+    let paddy_weight_kg = f64_field(p, "paddy_weight_kg");
+    let milled_rice_bags = i64_field(p, "milled_rice_bags").map(|v| v as i32);
+    let yield_percent = f64_field(p, "yield_percent");
+    let picked_up_bags = i64_field(p, "picked_up_bags").unwrap_or(0) as i32;
+    let fee_mode = str_field(p, "fee_mode").unwrap_or_else(|| "byproduct_exchange".into());
+    let fee_unit = str_field(p, "fee_unit").unwrap_or_else(|| "per_bag".into());
+    let fee_rate = f64_field(p, "fee_rate").unwrap_or(0.0);
+    let service_fee = f64_field(p, "service_fee").unwrap_or(0.0);
+    let payment_status = str_field(p, "payment_status").unwrap_or_else(|| "unpaid".into());
+    let payment_method = str_field(p, "payment_method").unwrap_or_default();
+    let payment_reference = str_field(p, "payment_reference").unwrap_or_default();
+    let paid_at = opt_ts(p, "paid_at")?;
+    let paid_by = str_field(p, "paid_by");
+    let remarks = str_field(p, "remarks").unwrap_or_default();
+    let void_reason = str_field(p, "void_reason");
+    let voided_by = str_field(p, "voided_by");
+    let voided_at = opt_ts(p, "voided_at")?;
+    let created_by = str_field(p, "created_by").unwrap_or_else(|| "sync".into());
+    let updated_at = opt_ts(p, "updated_at")?.unwrap_or_else(Utc::now);
+    let deleted_at = opt_ts(p, "deleted_at")?;
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_orders (
+            id, mill_id, order_no, queue_code, public_token, customer_id,
+            customer_name_snapshot, customer_phone_snapshot, product_id, rice_variety_snapshot,
+            custody_warehouse_id, custody_warehouse_name_snapshot,
+            paddy_bags, paddy_weight_kg, milled_rice_kg, milled_rice_bags,
+            yield_percent, picked_up_kg, picked_up_bags,
+            fee_mode, fee_unit, fee_rate, service_fee,
+            payment_status, payment_method, payment_reference, paid_at, paid_by,
+            status, remarks, void_reason, voided_by, voided_at,
+            created_by, version, updated_at, deleted_at, synced_at, origin_device_id, created_at
+         ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+            $13, $14::FLOAT8::NUMERIC, $15::FLOAT8::NUMERIC, $16,
+            $17::FLOAT8::NUMERIC, $18::FLOAT8::NUMERIC, $19,
+            $20, $21, $22::FLOAT8::NUMERIC, $23::FLOAT8::NUMERIC,
+            $24, $25, $26, $27, $28,
+            $29, $30, $31, $32, $33,
+            $34, $35, $36, $37, now(), $38, $39
+         )
+         ON CONFLICT (id) DO UPDATE SET
+            status = EXCLUDED.status,
+            milled_rice_kg = EXCLUDED.milled_rice_kg,
+            milled_rice_bags = EXCLUDED.milled_rice_bags,
+            yield_percent = EXCLUDED.yield_percent,
+            picked_up_kg = EXCLUDED.picked_up_kg,
+            picked_up_bags = EXCLUDED.picked_up_bags,
+            service_fee = EXCLUDED.service_fee,
+            payment_status = EXCLUDED.payment_status,
+            payment_method = EXCLUDED.payment_method,
+            payment_reference = EXCLUDED.payment_reference,
+            paid_at = EXCLUDED.paid_at,
+            paid_by = EXCLUDED.paid_by,
+            remarks = EXCLUDED.remarks,
+            void_reason = EXCLUDED.void_reason,
+            voided_by = EXCLUDED.voided_by,
+            voided_at = EXCLUDED.voided_at,
+            version = GREATEST(custom_milling_orders.version, EXCLUDED.version),
+            updated_at = EXCLUDED.updated_at,
+            deleted_at = EXCLUDED.deleted_at,
+            synced_at = now(),
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE custom_milling_orders.mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(&order_no)
+    .bind(&queue_code)
+    .bind(&public_token)
+    .bind(customer_id)
+    .bind(&customer_name)
+    .bind(&customer_phone)
+    .bind(product_id)
+    .bind(&rice_variety)
+    .bind(custody_wh_id)
+    .bind(&custody_wh_name)
+    .bind(paddy_bags)
+    .bind(paddy_weight_kg)
+    .bind(incoming_milled_kg)
+    .bind(milled_rice_bags)
+    .bind(yield_percent)
+    .bind(incoming_picked_kg)
+    .bind(picked_up_bags)
+    .bind(&fee_mode)
+    .bind(&fee_unit)
+    .bind(fee_rate)
+    .bind(service_fee)
+    .bind(&payment_status)
+    .bind(&payment_method)
+    .bind(&payment_reference)
+    .bind(paid_at)
+    .bind(paid_by)
+    .bind(incoming_status.as_str())
+    .bind(&remarks)
+    .bind(void_reason)
+    .bind(voided_by)
+    .bind(voided_at)
+    .bind(&created_by)
+    .bind(incoming_version as i32)
+    .bind(updated_at)
+    .bind(deleted_at)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_orders",
+        ev.entity_uuid,
+        &ev.operation,
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_run(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let p = &ev.payload;
+    let run_no = req_str(p, "run_no")?;
+    let status = str_field(p, "status").unwrap_or_else(|| "open".into());
+    let started_at = opt_ts(p, "started_at")?.unwrap_or_else(Utc::now);
+    let completed_at = opt_ts(p, "completed_at")?;
+    let total_orders = i64_field(p, "total_orders").unwrap_or(0) as i32;
+    let total_paddy_bags = i64_field(p, "total_paddy_bags").unwrap_or(0) as i32;
+    let weighed_paddy_kg = f64_field(p, "weighed_paddy_kg").unwrap_or(0.0);
+    let total_milled_rice_kg = f64_field(p, "total_milled_rice_kg").unwrap_or(0.0);
+    let total_milled_rice_bags = i64_field(p, "total_milled_rice_bags").unwrap_or(0) as i32;
+    let total_byproducts_kg = f64_field(p, "total_byproducts_kg").unwrap_or(0.0);
+    let yield_pct = f64_field(p, "milled_rice_yield_percent");
+    let remarks = str_field(p, "remarks").unwrap_or_default();
+    let void_reason = str_field(p, "void_reason");
+    let voided_by = str_field(p, "voided_by");
+    let voided_at = opt_ts(p, "voided_at")?;
+    let created_by = str_field(p, "created_by").unwrap_or_else(|| "sync".into());
+    let version = i64_field(p, "version").unwrap_or(1) as i32;
+    let updated_at = opt_ts(p, "updated_at")?.unwrap_or_else(Utc::now);
+    let deleted_at = opt_ts(p, "deleted_at")?;
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_runs (
+            id, mill_id, run_no, status, started_at, completed_at,
+            total_orders, total_paddy_bags, weighed_paddy_kg,
+            total_milled_rice_kg, total_milled_rice_bags,
+            total_byproducts_kg, milled_rice_yield_percent,
+            remarks, void_reason, voided_by, voided_at,
+            created_by, version, updated_at, deleted_at, synced_at, origin_device_id, created_at
+         ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9::FLOAT8::NUMERIC,
+            $10::FLOAT8::NUMERIC, $11, $12::FLOAT8::NUMERIC, $13::FLOAT8::NUMERIC,
+            $14, $15, $16, $17, $18, $19, $20, $21, now(), $22, $23
+         )
+         ON CONFLICT (id) DO UPDATE SET
+            status = EXCLUDED.status,
+            completed_at = EXCLUDED.completed_at,
+            total_orders = EXCLUDED.total_orders,
+            total_paddy_bags = EXCLUDED.total_paddy_bags,
+            weighed_paddy_kg = EXCLUDED.weighed_paddy_kg,
+            total_milled_rice_kg = EXCLUDED.total_milled_rice_kg,
+            total_milled_rice_bags = EXCLUDED.total_milled_rice_bags,
+            total_byproducts_kg = EXCLUDED.total_byproducts_kg,
+            milled_rice_yield_percent = EXCLUDED.milled_rice_yield_percent,
+            remarks = EXCLUDED.remarks,
+            void_reason = EXCLUDED.void_reason,
+            voided_by = EXCLUDED.voided_by,
+            voided_at = EXCLUDED.voided_at,
+            version = GREATEST(custom_milling_runs.version, EXCLUDED.version),
+            updated_at = EXCLUDED.updated_at,
+            deleted_at = EXCLUDED.deleted_at,
+            synced_at = now(),
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE custom_milling_runs.mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(&run_no)
+    .bind(&status)
+    .bind(started_at)
+    .bind(completed_at)
+    .bind(total_orders)
+    .bind(total_paddy_bags)
+    .bind(weighed_paddy_kg)
+    .bind(total_milled_rice_kg)
+    .bind(total_milled_rice_bags)
+    .bind(total_byproducts_kg)
+    .bind(yield_pct)
+    .bind(&remarks)
+    .bind(void_reason)
+    .bind(voided_by)
+    .bind(voided_at)
+    .bind(&created_by)
+    .bind(version)
+    .bind(updated_at)
+    .bind(deleted_at)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_runs",
+        ev.entity_uuid,
+        &ev.operation,
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_bag(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let p = &ev.payload;
+    let Some(order_id) = resolve_existing_fk(
+        tx,
+        "custom_milling_orders",
+        mill_id,
+        opt_uuid(p, "order_id")?,
+    )
+    .await? else {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบใบฝากสีข้าวอ้างอิงสำหรับถุงข้าว".into(),
+        });
+    };
+    let run_id =
+        resolve_existing_fk(tx, "custom_milling_runs", mill_id, opt_uuid(p, "run_id")?).await?;
+    let bag_index = i64_field(p, "bag_index").unwrap_or(1).max(1) as i32;
+    let bag_total = i64_field(p, "bag_total").unwrap_or(1).max(1) as i32;
+    let bag_tag_code = req_str(p, "bag_tag_code")?;
+    let status = str_field(p, "status").unwrap_or_else(|| "waiting".into());
+    let scanned_at = opt_ts(p, "scanned_at")?;
+    let scanned_by = str_field(p, "scanned_by");
+    let milled_at = opt_ts(p, "milled_at")?;
+    let version = i64_field(p, "version").unwrap_or(1) as i32;
+    let updated_at = opt_ts(p, "updated_at")?.unwrap_or_else(Utc::now);
+    let deleted_at = opt_ts(p, "deleted_at")?;
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_bags (
+            id, mill_id, order_id, bag_index, bag_total, bag_tag_code, status,
+            run_id, scanned_at, scanned_by, milled_at,
+            version, updated_at, deleted_at, synced_at, origin_device_id, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15, $16)
+         ON CONFLICT (id) DO UPDATE SET
+            status = EXCLUDED.status,
+            run_id = EXCLUDED.run_id,
+            scanned_at = EXCLUDED.scanned_at,
+            scanned_by = EXCLUDED.scanned_by,
+            milled_at = EXCLUDED.milled_at,
+            version = GREATEST(custom_milling_bags.version, EXCLUDED.version),
+            updated_at = EXCLUDED.updated_at,
+            deleted_at = EXCLUDED.deleted_at,
+            synced_at = now(),
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE custom_milling_bags.mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(order_id)
+    .bind(bag_index)
+    .bind(bag_total)
+    .bind(&bag_tag_code)
+    .bind(&status)
+    .bind(run_id)
+    .bind(scanned_at)
+    .bind(scanned_by)
+    .bind(milled_at)
+    .bind(version)
+    .bind(updated_at)
+    .bind(deleted_at)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_bags",
+        ev.entity_uuid,
+        &ev.operation,
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_run_order(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let p = &ev.payload;
+    let Some(run_id) =
+        resolve_existing_fk(tx, "custom_milling_runs", mill_id, opt_uuid(p, "run_id")?).await?
+    else {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบรอบสีข้าวอ้างอิง".into(),
+        });
+    };
+    let Some(order_id) = resolve_existing_fk(
+        tx,
+        "custom_milling_orders",
+        mill_id,
+        opt_uuid(p, "order_id")?,
+    )
+    .await?
+    else {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบใบฝากสีข้าวอ้างอิง".into(),
+        });
+    };
+
+    let scanned_bags = i64_field(p, "scanned_bags").unwrap_or(0) as i32;
+    let milled_rice_kg = f64_field(p, "milled_rice_kg").unwrap_or(0.0);
+    let milled_rice_bags = i64_field(p, "milled_rice_bags").map(|v| v as i32);
+    let completed_at = opt_ts(p, "completed_at")?;
+    let completed_by = str_field(p, "completed_by");
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_run_orders (
+            id, mill_id, run_id, order_id, scanned_bags, milled_rice_kg, milled_rice_bags,
+            completed_at, completed_by, origin_device_id, created_at, synced_at
+         ) VALUES ($1, $2, $3, $4, $5, $6::FLOAT8::NUMERIC, $7, $8, $9, $10, $11, now())
+         ON CONFLICT (run_id, order_id) DO UPDATE SET
+            scanned_bags = EXCLUDED.scanned_bags,
+            milled_rice_kg = EXCLUDED.milled_rice_kg,
+            milled_rice_bags = EXCLUDED.milled_rice_bags,
+            completed_at = EXCLUDED.completed_at,
+            completed_by = EXCLUDED.completed_by,
+            synced_at = now()
+         WHERE custom_milling_run_orders.mill_id = $2",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(run_id)
+    .bind(order_id)
+    .bind(scanned_bags)
+    .bind(milled_rice_kg)
+    .bind(milled_rice_bags)
+    .bind(completed_at)
+    .bind(completed_by)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_run_orders",
+        ev.entity_uuid,
+        &ev.operation,
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_byproduct(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM custom_milling_byproducts WHERE id = $1 AND mill_id = $2)",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if matches!(evaluate_append_only(exists), ConflictDecision::IgnoreDuplicate) {
+        return Ok(PushEventResult::Duplicate {
+            event_id: ev.event_id,
+            seq: None,
+        });
+    }
+
+    let p = &ev.payload;
+    let Some(run_id) =
+        resolve_existing_fk(tx, "custom_milling_runs", mill_id, opt_uuid(p, "run_id")?).await?
+    else {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบรอบสีข้าวอ้างอิงสำหรับผลพลอยได้".into(),
+        });
+    };
+    let kind = str_field(p, "kind").unwrap_or_else(|| "other".into());
+    let product_id = resolve_existing_fk(tx, "products", mill_id, opt_uuid(p, "product_id")?).await?;
+    let product_name = str_field(p, "product_name_snapshot").unwrap_or_default();
+    let warehouse_id =
+        resolve_existing_fk(tx, "warehouses", mill_id, opt_uuid(p, "warehouse_id")?).await?;
+    let warehouse_name = str_field(p, "warehouse_name_snapshot").unwrap_or_default();
+    let quantity_kg = f64_field(p, "quantity_kg").unwrap_or(0.0);
+    let belongs_to_mill = bool_field(p, "belongs_to_mill").unwrap_or(true);
+    let note = str_field(p, "note").unwrap_or_default();
+    let created_by = str_field(p, "created_by").unwrap_or_else(|| "sync".into());
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_byproducts (
+            id, mill_id, run_id, kind, product_id, product_name_snapshot,
+            warehouse_id, warehouse_name_snapshot, quantity_kg,
+            belongs_to_mill, note, created_by, origin_device_id, created_at, synced_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::FLOAT8::NUMERIC, $10, $11, $12, $13, $14, now())
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(run_id)
+    .bind(&kind)
+    .bind(product_id)
+    .bind(&product_name)
+    .bind(warehouse_id)
+    .bind(&warehouse_name)
+    .bind(quantity_kg)
+    .bind(belongs_to_mill)
+    .bind(&note)
+    .bind(&created_by)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_byproducts",
+        ev.entity_uuid,
+        "insert",
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
+async fn apply_cm_pickup(
+    tx: &mut Transaction<'_, Postgres>,
+    mill_id: Uuid,
+    origin: &str,
+    ev: &PushEvent,
+) -> ServerResult<PushEventResult> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM custom_milling_pickups WHERE id = $1 AND mill_id = $2)",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if matches!(evaluate_append_only(exists), ConflictDecision::IgnoreDuplicate) {
+        return Ok(PushEventResult::Duplicate {
+            event_id: ev.event_id,
+            seq: None,
+        });
+    }
+
+    let p = &ev.payload;
+    let Some(order_id) = resolve_existing_fk(
+        tx,
+        "custom_milling_orders",
+        mill_id,
+        opt_uuid(p, "order_id")?,
+    )
+    .await?
+    else {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบใบฝากสีข้าวอ้างอิงสำหรับรายการรับคืน".into(),
+        });
+    };
+    let pickup_kg = f64_field(p, "pickup_kg").unwrap_or(0.0);
+    let pickup_bags = i64_field(p, "pickup_bags").unwrap_or(0) as i32;
+    let receiver_name = str_field(p, "receiver_name").unwrap_or_default();
+    let fee_paid = f64_field(p, "fee_paid").unwrap_or(0.0);
+    let payment_method = str_field(p, "payment_method").unwrap_or_default();
+    let payment_reference = str_field(p, "payment_reference").unwrap_or_default();
+    let note = str_field(p, "note").unwrap_or_default();
+    let created_by = str_field(p, "created_by").unwrap_or_else(|| "sync".into());
+    let created_at = opt_ts(p, "created_at")?.unwrap_or_else(Utc::now);
+
+    sqlx::query(
+        "INSERT INTO custom_milling_pickups (
+            id, mill_id, order_id, pickup_kg, pickup_bags, receiver_name,
+            fee_paid, payment_method, payment_reference, note,
+            created_by, origin_device_id, created_at, synced_at
+         ) VALUES ($1, $2, $3, $4::FLOAT8::NUMERIC, $5, $6, $7::FLOAT8::NUMERIC, $8, $9, $10, $11, $12, $13, now())
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .bind(order_id)
+    .bind(pickup_kg)
+    .bind(pickup_bags)
+    .bind(&receiver_name)
+    .bind(fee_paid)
+    .bind(&payment_method)
+    .bind(&payment_reference)
+    .bind(&note)
+    .bind(&created_by)
+    .bind(origin)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    let seq = append_sync_event(
+        tx,
+        ev.event_id,
+        mill_id,
+        "custom_milling_pickups",
+        ev.entity_uuid,
+        "insert",
+        p,
+        origin,
+    )
+    .await?;
+    Ok(PushEventResult::Applied {
+        event_id: ev.event_id,
+        seq,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2024,5 +2878,41 @@ mod tests {
             created_at: Utc::now(),
         };
         assert!(filter_pull_event(&buy_only, false, sell_ev).is_none());
+    }
+
+    #[test]
+    fn test_custom_milling_push_rbac_and_pull_filtering() {
+        let counter = mock_auth(false, &["custom_milling.view", "custom_milling.intake", "custom_milling.pickup"]);
+        assert!(authorize_push_event(
+            &counter,
+            &make_push("custom_milling_orders", "insert", json!({"status": "queued"}))
+        ).is_ok());
+        assert!(authorize_push_event(
+            &counter,
+            &make_push("custom_milling_orders", "update", json!({"status": "picked_up"}))
+        ).is_ok());
+        // Counter staff cannot void or mill
+        assert!(authorize_push_event(
+            &counter,
+            &make_push("custom_milling_orders", "update", json!({"status": "voided"}))
+        ).is_err());
+        assert!(authorize_push_event(
+            &counter,
+            &make_push("custom_milling_runs", "insert", json!({"status": "open"}))
+        ).is_err());
+
+        let cm_ev = PullEvent {
+            seq: 10,
+            event_id: Uuid::now_v7(),
+            entity_table: "custom_milling_orders".into(),
+            entity_uuid: Uuid::now_v7(),
+            operation: "insert".into(),
+            payload: json!({"order_no": "CM-S1-256912-0001"}),
+            origin_device_id: "S1".into(),
+            created_at: Utc::now(),
+        };
+        assert!(filter_pull_event(&counter, false, cm_ev.clone()).is_some());
+        let zero = mock_auth(false, &[]);
+        assert!(filter_pull_event(&zero, false, cm_ev).is_none());
     }
 }

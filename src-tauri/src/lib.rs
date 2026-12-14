@@ -11,8 +11,8 @@ pub mod sync;
 use tauri::Manager;
 
 use crate::commands::{
-    auth_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd, sync_cmd, system_cmd,
-    ticket_cmd, warehouse_cmd,
+    auth_cmd, custom_milling_cmd, master_cmd, milling_cmd, report_cmd, role_cmd, setup_cmd,
+    sync_cmd, system_cmd, ticket_cmd, warehouse_cmd,
 };
 use crate::db::{ensure_daily_backup, open_connection, resolve_data_dir, AppPaths};
 use crate::state::AppState;
@@ -110,6 +110,7 @@ pub fn run() {
             system_cmd::reset_system,
             sync_cmd::get_sync_config,
             sync_cmd::get_sync_status,
+            sync_cmd::get_public_sync_status,
             sync_cmd::configure_online_sync,
             sync_cmd::switch_to_offline_mode,
             sync_cmd::trigger_sync_now,
@@ -120,6 +121,21 @@ pub fn run() {
             sync_cmd::migration_upload,
             sync_cmd::migration_verify_parity,
             sync_cmd::migration_finalize_online,
+            custom_milling_cmd::search_cm_customers,
+            custom_milling_cmd::create_cm_order,
+            custom_milling_cmd::list_cm_orders,
+            custom_milling_cmd::get_cm_order,
+            custom_milling_cmd::get_cm_order_by_qr,
+            custom_milling_cmd::list_cm_runs,
+            custom_milling_cmd::create_cm_run,
+            custom_milling_cmd::get_cm_run,
+            custom_milling_cmd::scan_cm_bag,
+            custom_milling_cmd::complete_cm_run_order,
+            custom_milling_cmd::close_cm_run,
+            custom_milling_cmd::record_cm_pickup,
+            custom_milling_cmd::void_cm_order,
+            custom_milling_cmd::void_cm_run,
+            custom_milling_cmd::get_cm_reports,
         ])
         .run(tauri::generate_context!())
         .expect("error while running The Rice application");

@@ -15,6 +15,8 @@ pub struct ServerConfig {
     pub bootstrap_token: Option<String>,
     pub auth_rate_limit_max: u32,
     pub auth_rate_limit_window_secs: u64,
+    pub public_qr_rate_limit_max: u32,
+    pub public_qr_rate_limit_window_secs: u64,
     pub web_write_enabled: bool,
     pub log_format: String,
 }
@@ -103,6 +105,18 @@ impl ServerConfig {
             .filter(|&v| v >= 1)
             .unwrap_or(60);
 
+        let public_qr_rate_limit_max = std::env::var("PUBLIC_QR_RATE_LIMIT_MAX")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v >= 1)
+            .unwrap_or(60);
+
+        let public_qr_rate_limit_window_secs = std::env::var("PUBLIC_QR_RATE_LIMIT_WINDOW_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&v| v >= 1)
+            .unwrap_or(60);
+
         let web_write_enabled = std::env::var("WEB_WRITE_ENABLED")
             .ok()
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
@@ -126,6 +140,8 @@ impl ServerConfig {
             bootstrap_token,
             auth_rate_limit_max,
             auth_rate_limit_window_secs,
+            public_qr_rate_limit_max,
+            public_qr_rate_limit_window_secs,
             web_write_enabled,
             log_format,
         })
@@ -144,6 +160,8 @@ impl ServerConfig {
             bootstrap_token: None,
             auth_rate_limit_max: 200,
             auth_rate_limit_window_secs: 60,
+            public_qr_rate_limit_max: 60,
+            public_qr_rate_limit_window_secs: 60,
             web_write_enabled: false,
             log_format: "pretty".to_string(),
         }

@@ -14,7 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { api, useCapabilities } from "../lib/api";
-import { hasPermission } from "../lib/permissions";
+import { CUSTOM_MILLING_PERMISSIONS, hasPermission } from "../lib/permissions";
 import {
   firstDayOfMonthIso,
   formatMoney,
@@ -23,16 +23,41 @@ import {
   todayIsoDate,
 } from "../lib/format";
 import { swal } from "../lib/swal";
-import type { GroupSummaryRow, ReportSummary, SessionUser } from "../types/models";
+import type {
+  AppSettings,
+  GroupSummaryRow,
+  ReportSummary,
+  SessionUser,
+} from "../types/models";
+import { CustomMillingReportsSection } from "../components/CustomMillingReportsSection";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { Spinner } from "../components/Loading";
 import { ThaiDateInput } from "../components/ThaiDateInput";
 
 const PIE_COLORS = ["#b45309", "#047857", "#1d4ed8", "#d97706", "#7c3aed", "#be123c"];
 
-export function ReportsPage({ user }: { user: SessionUser }) {
+export function ReportsPage({
+  user,
+  settings,
+}: {
+  user: SessionUser;
+  settings: AppSettings;
+}) {
   const caps = useCapabilities();
+  const canViewTrade = hasPermission(user, "reports.view");
+  const canViewCustom = hasPermission(user, CUSTOM_MILLING_PERMISSIONS.REPORT);
+  const [reportMode, setReportMode] = useState<"trade" | "custom_milling">(
+    canViewTrade ? "trade" : "custom_milling"
+  );
   const canExport = caps.canExportFiles && hasPermission(user, "reports.export");
+
+  useEffect(() => {
+    if (reportMode === "trade" && !canViewTrade && canViewCustom) {
+      setReportMode("custom_milling");
+    } else if (reportMode === "custom_milling" && !canViewCustom && canViewTrade) {
+      setReportMode("trade");
+    }
+  }, [reportMode, canViewTrade, canViewCustom]);
   const [dateFrom, setDateFrom] = useState(firstDayOfMonthIso());
   const [dateTo, setDateTo] = useState(todayIsoDate());
   const [txType, setTxType] = useState("");
@@ -58,8 +83,9 @@ export function ReportsPage({ user }: { user: SessionUser }) {
   };
 
   useEffect(() => {
+    if (reportMode !== "trade" || !canViewTrade) return;
     void loadReport();
-  }, []);
+  }, [reportMode, canViewTrade]);
 
   const buildRowsForExport = async () => {
     const pageSize = 2000;
@@ -288,11 +314,13 @@ export function ReportsPage({ user }: { user: SessionUser }) {
         <div>
           <h1 className="text-2xl font-bold text-stone-900">รายงานกราฟสรุปและการส่งออก</h1>
           <p className="text-sm text-stone-500">
-            วิเคราะห์ยอดรับซื้อ-ขายออก สัดส่วนสินค้า พร้อมส่งออก Excel (.xlsx) และ CSV
+            {reportMode === "custom_milling"
+              ? "วิเคราะห์คิวฝากสี ผลผลิตข้าวสาร % Yield ผลพลอยได้ และรายได้ค่าสี พร้อมส่งออก PDF / Excel / CSV"
+              : "วิเคราะห์ยอดรับซื้อ-ขายออก สัดส่วนสินค้า พร้อมส่งออก Excel (.xlsx) และ CSV"}
           </p>
         </div>
 
-        {canExport && (
+        {reportMode === "trade" && canExport && (
           <div className="flex items-center gap-2">
             <button
               disabled={exporting}
@@ -314,6 +342,46 @@ export function ReportsPage({ user }: { user: SessionUser }) {
         )}
       </div>
 
+      {/* Top-Level Report Mode Switcher */}
+      {canViewTrade && canViewCustom && (
+        <div
+          role="tablist"
+          aria-label="เลือกประเภทรายงาน"
+          className="inline-flex flex-wrap rounded-2xl border border-stone-200 bg-stone-100 p-1 gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reportMode === "trade"}
+            onClick={() => setReportMode("trade")}
+            className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold transition cursor-pointer ${
+              reportMode === "trade"
+                ? "bg-white text-amber-800 shadow-xs"
+                : "text-stone-600 hover:text-stone-900"
+            }`}
+          >
+            รายงานซื้อ-ขาย (ชั่งน้ำหนัก)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reportMode === "custom_milling"}
+            onClick={() => setReportMode("custom_milling")}
+            className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold transition cursor-pointer ${
+              reportMode === "custom_milling"
+                ? "bg-white text-amber-800 shadow-xs"
+                : "text-stone-600 hover:text-stone-900"
+            }`}
+          >
+            รายงานระบบฝากสีข้าว
+          </button>
+        </div>
+      )}
+
+      {reportMode === "custom_milling" && canViewCustom ? (
+        <CustomMillingReportsSection user={user} settings={settings} />
+      ) : (
+        <>
       <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs flex flex-wrap gap-3 items-end">
         <div className="w-48">
           <label className="block text-xs font-semibold text-stone-600 mb-1">ตั้งแต่วันที่</label>
@@ -462,6 +530,8 @@ export function ReportsPage({ user }: { user: SessionUser }) {
           emptyText="ไม่มีข้อมูลที่สำเร็จในช่วงวันที่ที่เลือก"
         />
       </div>
+        </>
+      )}
     </div>
   );
 }

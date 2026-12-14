@@ -140,12 +140,15 @@ export interface Product {
   created_at: string;
 }
 
+export type WarehouseKind = "mill" | "custody";
+
 export interface Warehouse {
   id: number;
   code: string;
   name: string;
   location: string;
   capacity_tons: number;
+  warehouse_kind?: WarehouseKind;
   is_active: boolean;
   created_at: string;
 }
@@ -153,6 +156,7 @@ export interface Warehouse {
 export interface WarehouseStockRow {
   warehouse_id: number;
   warehouse_name: string;
+  warehouse_kind?: WarehouseKind;
   product_id: number | null;
   product_name: string;
   product_category: string;
@@ -343,6 +347,7 @@ export interface MillingRevision {
 
 export interface MillingBatch {
   id: number;
+  run_id?: number | null;
   batch_no: string;
   status: MillingStatus;
   started_at: string;
@@ -375,6 +380,7 @@ export interface MillingLinePayload {
 }
 
 export interface StartMillingBatchRequest {
+  run_id?: number | null;
   inputs: MillingLinePayload[];
   outputs?: MillingLinePayload[] | null;
   remarks: string;
@@ -537,4 +543,278 @@ export interface ParityComparisonResult {
   local: MigrationParitySnapshot;
   cloud: MigrationParitySnapshot;
   diffs: ParityDiff[];
+}
+
+// ---------------------------------------------------------------------------
+// v2.1: Custom Rice Milling (ระบบฝากสีข้าว) Types
+// ---------------------------------------------------------------------------
+
+export type CmOrderStatus =
+  | "queued"
+  | "milling"
+  | "ready"
+  | "partial_pickup"
+  | "picked_up"
+  | "voided";
+
+export type CmBagStatus = "waiting" | "scanned" | "milled" | "voided";
+export type CmRunStatus = "open" | "completed" | "voided";
+export type CmFeeMode = "paid" | "byproduct_exchange";
+export type CmFeeUnit = "per_kg" | "per_bag" | "flat";
+export type CmByproductKind =
+  | "fine_bran"
+  | "coarse_bran"
+  | "broken_rice"
+  | "husk"
+  | "other";
+
+export interface CmCustomer {
+  id: number;
+  full_name: string;
+  phone: string;
+  address: string;
+  note: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CmBag {
+  id: number;
+  order_id: number;
+  bag_index: number;
+  bag_total: number;
+  bag_tag_code: string;
+  status: CmBagStatus;
+  run_id: number | null;
+  scanned_at: string | null;
+  scanned_by: string | null;
+  milled_at: string | null;
+}
+
+export interface CmPickup {
+  id: number;
+  order_id: number;
+  pickup_kg: number;
+  pickup_bags: number;
+  receiver_name: string;
+  fee_paid: number;
+  payment_method: string;
+  payment_reference: string;
+  note: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CmOrder {
+  id: number;
+  order_no: string;
+  queue_code: string;
+  public_token: string;
+  customer_id: number | null;
+  customer_name: string;
+  customer_phone: string;
+  product_id: number | null;
+  rice_variety: string;
+  custody_warehouse_id: number | null;
+  custody_warehouse_name: string;
+  paddy_bags: number;
+  paddy_weight_kg: number | null;
+  milled_rice_kg: number;
+  milled_rice_bags: number | null;
+  yield_percent: number | null;
+  picked_up_kg: number;
+  picked_up_bags: number;
+  remaining_pickup_kg: number;
+  fee_mode: CmFeeMode;
+  fee_unit: CmFeeUnit;
+  fee_rate: number;
+  service_fee: number;
+  payment_status: "unpaid" | "paid" | "waived" | "voided";
+  payment_method: string;
+  payment_reference: string;
+  paid_at: string | null;
+  paid_by: string | null;
+  status: CmOrderStatus;
+  remarks: string;
+  void_reason: string | null;
+  voided_by: string | null;
+  voided_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  bags: CmBag[];
+  pickups: CmPickup[];
+}
+
+export interface CreateCmOrderRequest {
+  customer_id?: number | null;
+  customer_name: string;
+  customer_phone?: string;
+  customer_address?: string;
+  product_id?: number | null;
+  rice_variety: string;
+  custody_warehouse_id?: number | null;
+  paddy_bags: number;
+  paddy_weight_kg?: number | null;
+  fee_mode: CmFeeMode;
+  fee_unit?: CmFeeUnit;
+  fee_rate?: number;
+  remarks?: string;
+}
+
+export interface ListCmOrdersFilter {
+  status?: string | null;
+  date_from?: string | null;
+  date_to?: string | null;
+  q?: string | null;
+  limit?: number | null;
+  offset?: number | null;
+}
+
+export interface CmRunOrder {
+  id: number;
+  run_id: number;
+  order_id: number;
+  order_no: string;
+  customer_name: string;
+  rice_variety: string;
+  paddy_bags: number;
+  paddy_weight_kg: number | null;
+  scanned_bags: number;
+  milled_rice_kg: number;
+  milled_rice_bags: number | null;
+  order_status: CmOrderStatus;
+  completed_at: string | null;
+  completed_by: string | null;
+}
+
+export interface CmByproduct {
+  id: number;
+  run_id: number;
+  kind: CmByproductKind;
+  product_id: number | null;
+  product_name: string;
+  warehouse_id: number | null;
+  warehouse_name: string;
+  quantity_kg: number;
+  belongs_to_mill: boolean;
+  note: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CmRun {
+  id: number;
+  run_no: string;
+  status: CmRunStatus;
+  started_at: string;
+  completed_at: string | null;
+  total_orders: number;
+  total_paddy_bags: number;
+  weighed_paddy_kg: number;
+  total_milled_rice_kg: number;
+  total_milled_rice_bags: number;
+  total_byproducts_kg: number;
+  milled_rice_yield_percent: number | null;
+  remarks: string;
+  void_reason: string | null;
+  voided_by: string | null;
+  voided_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  orders: CmRunOrder[];
+  byproducts: CmByproduct[];
+}
+
+export interface ScanCmBagResponse {
+  bag: CmBag;
+  order_id: number;
+  order_no: string;
+  order_status: CmOrderStatus;
+  scanned_bags: number;
+  total_bags: number;
+}
+
+export interface CloseCmRunByproductItem {
+  kind: CmByproductKind;
+  product_id?: number | null;
+  product_name: string;
+  warehouse_id?: number | null;
+  quantity_kg: number;
+  belongs_to_mill?: boolean;
+  note?: string;
+}
+
+export interface CloseCmRunRequest {
+  byproducts: CloseCmRunByproductItem[];
+  remarks?: string | null;
+}
+
+export interface RecordCmPickupRequest {
+  pickup_kg: number;
+  pickup_bags?: number;
+  receiver_name?: string;
+  pay_fee?: boolean;
+  payment_method?: string;
+  payment_reference?: string;
+  note?: string;
+}
+
+export interface PublicCmStatus {
+  mill_name: string;
+  order_no: string;
+  queue_code: string;
+  customer_name: string;
+  customer_phone_masked: string;
+  rice_variety: string;
+  paddy_bags: number;
+  paddy_weight_kg: number | null;
+  status: CmOrderStatus;
+  milled_rice_kg: number;
+  milled_rice_bags: number | null;
+  picked_up_kg: number;
+  remaining_pickup_kg: number;
+  fee_mode: CmFeeMode;
+  service_fee: number;
+  payment_status: "unpaid" | "paid" | "waived" | "voided";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CmReportDailyRow {
+  date: string;
+  order_count: number;
+  total_paddy_bags: number;
+  total_milled_rice_kg: number;
+  total_service_fee: number;
+}
+
+export interface CmReportByproductRow {
+  kind: CmByproductKind;
+  total_kg: number;
+  mill_kg: number;
+}
+
+export interface CmReportSummary {
+  total_orders: number;
+  completed_orders: number;
+  voided_orders: number;
+  total_paddy_bags: number;
+  weighed_paddy_kg: number;
+  total_milled_rice_kg: number;
+  avg_yield_percent: number | null;
+  total_byproducts_kg: number;
+  mill_byproducts_kg: number;
+  total_service_fee: number;
+  paid_service_fee: number;
+  unpaid_service_fee: number;
+  queued_count: number;
+  milling_count: number;
+  ready_for_pickup_count: number;
+  partial_pickup_count: number;
+  pending_pickup_rice_kg: number;
+  by_day: CmReportDailyRow[];
+  by_byproduct_kind: CmReportByproductRow[];
 }

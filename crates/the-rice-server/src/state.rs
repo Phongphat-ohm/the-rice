@@ -13,6 +13,7 @@ pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub broadcaster: Arc<SyncBroadcaster>,
     pub auth_limiter: Arc<RateLimiter>,
+    pub public_qr_limiter: Arc<RateLimiter>,
 }
 
 impl AppState {
@@ -21,11 +22,16 @@ impl AppState {
             config.auth_rate_limit_max,
             Duration::from_secs(config.auth_rate_limit_window_secs),
         );
+        let public_qr_limiter = RateLimiter::new(
+            config.public_qr_rate_limit_max,
+            Duration::from_secs(config.public_qr_rate_limit_window_secs),
+        );
         Self {
             pool,
             config: Arc::new(config),
             broadcaster: Arc::new(SyncBroadcaster::new()),
             auth_limiter: Arc::new(auth_limiter),
+            public_qr_limiter: Arc::new(public_qr_limiter),
         }
     }
 }

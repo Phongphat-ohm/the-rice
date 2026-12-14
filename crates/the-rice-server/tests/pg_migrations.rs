@@ -79,6 +79,13 @@ async fn postgres_migrations_apply_and_schema_matches() {
         "app_settings",
         "sync_events",
         "sync_conflicts",
+        "custom_milling_customers",
+        "custom_milling_orders",
+        "custom_milling_runs",
+        "custom_milling_bags",
+        "custom_milling_run_orders",
+        "custom_milling_byproducts",
+        "custom_milling_pickups",
     ];
     for table in expected {
         let exists: Option<i32> = sqlx::query_scalar(
@@ -104,6 +111,13 @@ async fn postgres_migrations_apply_and_schema_matches() {
         "milling_batches",
         "audit_logs",
         "sync_events",
+        "custom_milling_customers",
+        "custom_milling_orders",
+        "custom_milling_runs",
+        "custom_milling_bags",
+        "custom_milling_run_orders",
+        "custom_milling_byproducts",
+        "custom_milling_pickups",
     ] {
         assert_eq!(
             column_type(&pool, table, "mill_id").await,
@@ -113,6 +127,8 @@ async fn postgres_migrations_apply_and_schema_matches() {
     }
     assert_eq!(column_type(&pool, "roles", "updated_at").await, "timestamp with time zone");
     assert_eq!(column_type(&pool, "audit_logs", "user_id").await, "uuid");
+    assert_eq!(column_type(&pool, "warehouses", "warehouse_kind").await, "text");
+    assert_eq!(column_type(&pool, "custom_milling_orders", "public_token").await, "text");
 
     // sync_events.seq is a BIGSERIAL pull cursor.
     let seq_default: String = sqlx::query_scalar(

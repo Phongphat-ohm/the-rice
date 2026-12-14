@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege capability for The Rice v2 desktop app",
+  "description": "Least-privilege capability for The Rice desktop app",
   "windows": ["main"],
   "permissions": [
     "core:default",

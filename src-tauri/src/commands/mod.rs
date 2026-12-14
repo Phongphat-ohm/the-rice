@@ -1,4 +1,5 @@
 pub mod auth_cmd;
+pub mod custom_milling_cmd;
 pub mod master_cmd;
 pub mod milling_cmd;
 pub mod report_cmd;

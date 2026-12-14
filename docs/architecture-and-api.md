@@ -1,6 +1,6 @@
 # สถาปัตยกรรมระบบและ Tauri IPC API
 
-เอกสารนี้อธิบายสถาปัตยกรรมเชิงเทคนิค โครงสร้างโค้ด สูตรการคำนวณ ระบบสิทธิ์แบบ Permission-Based RBAC ครบทั้ง 3 ชั้น (UI / Desktop / Cloud), รายการ Tauri IPC Commands ทั้งหมด **68 คำสั่ง**, และ Cloud Sync / Web View API ของ **The Rice (v2.0.0)**
+เอกสารนี้อธิบายสถาปัตยกรรมเชิงเทคนิค โครงสร้างโค้ด สูตรการคำนวณ ระบบสิทธิ์แบบ Permission-Based RBAC ครบทั้ง 3 ชั้น (UI / Desktop / Cloud), รายการ Tauri IPC Commands ทั้งหมด **84 คำสั่ง** (69 หลัก + 15 ระบบฝากสีข้าว), และ Cloud Sync / Web View / Public QR API ของ **The Rice (v1.0)**
 
 ---
 
@@ -19,7 +19,7 @@
                                 ▼
 ┌───────────────────────────────────────────────────────────────────┐
 │  Backend (Rust / Tauri v2 — src-tauri/src/ + the-rice-core)       │
-│  - lib.rs: Startup init, daily backup, sync worker, 68 IPC cmds   │
+│  - lib.rs: Startup init, daily backup, sync worker, 84 IPC cmds   │
 │  - state.rs: AppState { db, session, paths, scale, sync_status }  │
 │  - security/rbac.rs: Argon2id + Permission-Based RBAC             │
 │  - domain/calculator.rs & milling: Delegated to the-rice-core     │
@@ -76,9 +76,9 @@
 
 ---
 
-## 4. รายการ Tauri IPC Commands (ทั้งหมด 68 คำสั่ง)
+## 4. รายการ Tauri IPC Commands (ทั้งหมด 84 คำสั่ง)
 
-ลงทะเบียนใน `src-tauri/src/lib.rs:54-123` และเรียกผ่าน `src/lib/api.ts` (Transport Adapter)
+ลงทะเบียนใน `src-tauri/src/lib.rs:54-139` และเรียกผ่าน `src/lib/api.ts` (Transport Adapter)
 
 ### 4.1 Setup (`commands/setup_cmd.rs`)
 | Command | สิทธิ์ | หน้าที่ |
@@ -162,6 +162,7 @@
 | Command | สิทธิ์ | หน้าที่ |
 | :--- | :--- | :--- |
 | `get_sync_config` / `get_sync_status` | Active Auth (`server_url`/`mill_id`/`device_id` เฉพาะ `settings.general`) | อ่านการตั้งค่าโหมด Online/Offline, Station Code และสถานะ Sync worker ปัจจุบัน |
+| `get_public_sync_status` | Public | อ่านสถานะโหมด Online/Offline และสถานะการเชื่อมต่อพื้นฐานสำหรับหน้า Login |
 | `configure_online_sync` / `switch_to_offline_mode` | `settings.general` | เชื่อมต่อ Cloud Server, ลงทะเบียน Station Code หรือสลับกลับโหมด Offline |
 | `trigger_sync_now` | Active Auth | กระตุ้นให้ Background Sync Worker ทำการ Push/Pull ทันที |
 | `list_sync_conflicts` / `resolve_sync_conflict` | `settings.audit` / `settings.general` | ดูและตัดสินรายการขัดแย้งจากเครื่องชั่งหลายสถานี |
@@ -248,3 +249,23 @@ Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
   - `the-rice-server` รองรับ `PORT` (สำหรับ Railway / Fly.io / Render), `LOG_FORMAT=json`, บังคับใช้ Security Headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`) และแจ้งเตือนเมื่อ `CORS_ORIGINS` ว่าง
   - `public/_headers` และ `public/_redirects` ถูกคัดลอกเข้า `dist-web/` อัตโนมัติ พร้อม CSP ที่อนุญาต `blob:` และ `data:` สำหรับพรีวิว `pdfmake` และตราประทับ Canvas
 - **CI/CD & E2E Simulation**: `.github/workflows/ci.yml` ตรวจสอบ Frontend (`build` + `build:web`), Rust Core + Server (`pg_migrations`, `api_integration`, `sync_simulation` บน PostgreSQL 16), Tauri Backend Tests (Windows) และ `Dockerfile` Build Check ทุก Push/PR
+
+---
+
+## 9. ระบบรับฝากสีข้าว (Custom Rice Milling)
+
+- **Shared Domain & RBAC (`crates/the-rice-core/src/custom_milling.rs`, `auth.rs`, `sync_rules.rs`)**:
+  - State Machines สำหรับ Order (`queued → milling → ready → partial_pickup → picked_up | voided`), Bag (`waiting → scanned → milled | voided`) และ Run (`open → completed | voided`)
+  - 6 สิทธิ์ใหม่ (`custom_milling.view`, `custom_milling.intake`, `custom_milling.mill`, `custom_milling.pickup`, `custom_milling.void`, `custom_milling.report`) พร้อม Role Presets (`counter_staff`, `miller_staff`)
+  - ฟังก์ชันซ่อนเบอร์โทร PDPA (`mask_phone_pdpa`), Parser QR Dual-Mode (`/q/<token>`, `CMBAG:...`), และ Sync Rules ครบทั้ง 7 ตารางใหม่
+- **Desktop IPC (`src-tauri/src/commands/custom_milling_cmd.rs` — 15 คำสั่ง)**:
+  - `search_cm_customers`, `create_cm_order`, `list_cm_orders`, `get_cm_order`, `get_cm_order_by_qr`, `list_cm_runs`, `create_cm_run`, `get_cm_run`, `scan_cm_bag`, `complete_cm_run_order`, `close_cm_run`, `record_cm_pickup`, `void_cm_order`, `void_cm_run`, `get_cm_reports`
+  - เชื่อม Transactional Outbox (`outbox.rs`) และ Pull Apply (`apply.rs`) ครบทั้ง 7 ตารางใหม่และ `warehouses.warehouse_kind`
+- **Cloud REST API (`crates/the-rice-server/src/routes/custom_milling.rs`)**:
+  - Protected routes ใต้ `/api/v1/custom-milling/*` (บังคับ `WEB_WRITE_ENABLED` + RBAC รายสิทธิ์ + SSE broadcast)
+  - Public endpoint `GET /api/v1/public/custom-milling/status/{token}` ไม่ต้องล็อกอิน มี IP Rate Limit และคืนเบอร์โทรแบบ PDPA Masking เท่านั้น
+- **Unified Frontend UI (`src/`)**:
+  - `CustomMillingIntakePage.tsx` + `CustomMillingIntakeModal.tsx` + `CustomMillingPickupModal.tsx` + `CustomMillingPrintModal.tsx` (Thermal 58/80mm + A5)
+  - `CustomMillingRunSection.tsx` + `CompleteCmOrderModal.tsx` + `CloseMillingRunModal.tsx` รวมอยู่ใน `MillingPage.tsx` (โหมด `สีข้าวของโรงสีเอง` | `สีข้าวฝากสีลูกค้า`)
+  - `CustomMillingReportsSection.tsx` + `pdfCustomMillingReport.ts` รวมอยู่ใน `ReportsPage.tsx` (PDF / Excel / CSV)
+  - `PublicStatusPage.tsx` รองรับ route `/q/:token` และ `/status/:token` ก่อนหน้า Login

@@ -1,4 +1,4 @@
-# The Rice v2.0.0 — โปรแกรมบริหารจัดการโรงสีข้าว (Hybrid Desktop + Cloud Sync & Web View)
+# The Rice v1.0 — โปรแกรมบริหารจัดการโรงสีข้าว & ระบบฝากสีข้าว (Hybrid Desktop + Cloud Sync & Web View)
 
 **The Rice** เป็นแอปพลิเคชันบริหารจัดการโรงสีข้าวแบบครบวงจรที่ทำงานได้ทั้งแบบ **Offline-First บนเดสก์ท็อป** และ **Hybrid Cloud Sync + Web View** พัฒนาด้วย **Tauri v2 (Rust + SQLite)**, **Cloud API Server (Rust Axum + PostgreSQL)** และ **React 19 + TypeScript + Tailwind CSS** (แชร์ Business Logic ผ่าน `the-rice-core`)
 
@@ -57,6 +57,12 @@
 - **Conflict Resolution Queue**: ตรวจจับความขัดแย้งอัตโนมัติ (เช่น บิลที่ชำระเงินแล้วเทียบกับการยกเลิกพร้อมกัน) และให้ผู้ดูแลตัดสินใจผ่านหน้า Conflict Queue
 - **Legacy Offline-to-Online Migration Wizard**: ตรวจสอบความสมบูรณ์ของ `therice.db` เดิม อัปโหลดแบบ Idempotent Chunk และเทียบยอด Parity 100% ก่อนสลับเป็นโหมด Online
 - **Web View (Browser)**: เปิดดู Dashboard, รายงาน, Export Excel/CSV และพรีวิวใบเสร็จ PDF ภาษาไทยบนคอมพิวเตอร์/มือถือผ่าน `HttpApiTransport` (โหมด Read-Only เป็นค่าเริ่มต้น และรองรับเปิดโหมดจัดการข้อมูลผ่าน `WEB_WRITE_ENABLED`)
+
+### 10. ระบบรับฝากสีข้าว (Custom Rice Milling)
+- **รับฝากสีข้าว & จัดการคิว (`รับฝากสีข้าว (คิว/QR)`)**: เปิด Modal รับฝาก (`F2`) พร้อมค้นหาลูกค้าเดิม Auto-fill, เลือกพันธุ์ข้าว, จำนวนถุง, น้ำหนักข้าวเปลือก (ไม่บังคับ), โหมดค่าบริการ (`สีฟรีเก็บผลพลอยได้` / `คิดค่าสีเป็นเงิน`) และพิมพ์ **ใบรับฝากพร้อม QR** + **Tag แยกรายถุง** รองรับ **Thermal 58mm / 80mm และกระดาษปกติ A5**
+- **หน้าเครื่องสีข้าว (รวมใน `สีข้าว / โรงสี`)**: สลับโหมดเป็น `สีข้าวฝากสีลูกค้า (สแกน Tag)` เปิดรอบสี (`F2`), สแกน Tag ถุงข้าวด้วยเครื่องอ่าน USB ต่อเนื่อง (`F3` + เสียงเตือนซ้ำ/ข้ามพันธุ์), จบใบฝากรายใบกรอกแค่ข้าวสาร (`Enter` คำนวณ `% Yield` อัตโนมัติ) และปิดรอบสีบันทึกผลพลอยได้ (`รำละเอียด`, `รำหยาบ`, `ปลายข้าว`, `แกลบ`) เข้า **คลังโรงสี (`mill`)** อัตโนมัติ โดยแยกสต๊อกฝากสีของลูกค้า (`custody`) ออกจากสต๊อกโรงสี 100%
+- **ส่งมอบข้าวสารคืน & Public QR Status**: พนักงานยิง USB Scanner หรือพิมพ์เลขคิวเพื่อส่งมอบครบ/บางส่วนและรับชำระค่าสี ส่วนลูกค้าสแกน QR บนใบฝากเข้าหน้า `/q/<token>` หรือ `/status/<token>` โดยไม่ต้องล็อกอิน (ซ่อนเบอร์โทรตาม PDPA + IP Rate Limit)
+- **รายงานระบบฝากสีข้าว (รวมใน `รายงานกราฟ & Excel`)**: สรุป KPI, กราฟรายวัน & สัดส่วนผลพลอยได้, คิวคงค้าง, ประสิทธิภาพรอบสี พร้อมส่งออก **PDF (ภาษาไทย)**, **Excel (`.xlsx`)** และ **CSV**
 
 ---
 
@@ -140,8 +146,10 @@ the-rice/
    pnpm tauri dev
    ```
 
-3. **สร้างไฟล์ติดตั้ง (Production Build — `.exe` / `.msi` / NSIS Installer)**
+3. **สร้างไฟล์ติดตั้ง (Production Build — Windows NSIS Installer `.exe`)**
    ```powershell
+   pnpm build:installer   # สร้าง target/release/bundle/nsis/The Rice_1.0.0_x64-setup.exe
+   # หรือทุก target:
    pnpm tauri build
    ```
 
@@ -176,7 +184,7 @@ the-rice/
    pnpm test:all      # รันชุดทดสอบทั้งหมดในคำสั่งเดียว
    ```
 
-7. **ตรวจสอบ TypeScript และ Build เฉพาะฝั่ง Frontend (Desktop)**
+8. **ตรวจสอบ TypeScript และ Build เฉพาะฝั่ง Frontend (Desktop)**
    ```powershell
    pnpm build
    ```
