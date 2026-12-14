@@ -357,13 +357,35 @@ export async function updateAndRebuild() {
   }
 
   const isPrebuilt = env.IMAGE_SOURCE === "prebuilt";
-  const ok = await p.confirm({
-    message: isPrebuilt
-      ? "ต้องการดึง Image เวอร์ชันล่าสุดจาก GHCR และรีสตาร์ทบริการตอนนี้หรือไม่?"
-      : "ต้องการ Build Docker Image ใหม่ (API + Web UI) และรีสตาร์ทบริการตอนนี้หรือไม่?",
-    initialValue: true,
-  });
-  if (abortIfCancelled(ok) || !ok) return;
+  let buildMode = "normal";
+  if (isPrebuilt) {
+    const ok = await p.confirm({
+      message: "ต้องการดึง Image เวอร์ชันล่าสุดจาก GHCR และรีสตาร์ทบริการตอนนี้หรือไม่?",
+      initialValue: true,
+    });
+    if (abortIfCancelled(ok) || !ok) return;
+  } else {
+    const mode = await p.select({
+      message: "เลือกรูปแบบการ Build Docker Image ใหม่ (API + Web UI)",
+      options: [
+        {
+          value: "normal",
+          label: "Build ใหม่และสร้าง Container ใหม่ (เร็ว, ใช้ Docker Cache)",
+        },
+        {
+          value: "nocache",
+          label: "Clean Build ใหม่ทั้งหมดแบบไม่ใช้ Cache (--no-cache)",
+          hint: "ใช้เมื่อต้องการบังคับ Build ใหม่ทุกชั้น",
+        },
+        {
+          value: "cancel",
+          label: "ยกเลิก",
+        },
+      ],
+    });
+    if (abortIfCancelled(mode) || mode === "cancel") return;
+    buildMode = mode;
+  }
 
   let res;
   if (isPrebuilt) {
@@ -373,10 +395,23 @@ export async function updateAndRebuild() {
       p.log.error(`ดึง Image ไม่สำเร็จ (exit code ${pullRes.code})`);
       return;
     }
-    res = await runCompose(env, ["up", "-d"], { inheritStdio: true });
+    res = await runCompose(env, ["up", "-d", "--force-recreate"], { inheritStdio: true });
   } else {
-    p.log.step("กำลัง Build และเริ่มบริการใหม่...");
-    res = await runCompose(env, ["up", "-d", "--build"], { inheritStdio: true });
+    if (buildMode === "nocache") {
+      p.log.step("กำลัง Clean Build Image ใหม่ทั้งหมด (--no-cache)...");
+      const buildRes = await runCompose(env, ["build", "--no-cache"], { inheritStdio: true });
+      if (!buildRes.ok) {
+        p.log.error(`Build Image ไม่สำเร็จ (exit code ${buildRes.code})`);
+        return;
+      }
+      p.log.step("กำลังสร้างและเปิด Container ใหม่ (--force-recreate)...");
+      res = await runCompose(env, ["up", "-d", "--force-recreate"], { inheritStdio: true });
+    } else {
+      p.log.step("กำลัง Build และสร้าง Container ใหม่ (--build --force-recreate)...");
+      res = await runCompose(env, ["up", "-d", "--build", "--force-recreate"], {
+        inheritStdio: true,
+      });
+    }
   }
   if (!res.ok) {
     p.log.error(`Update/Deploy ไม่สำเร็จ (exit code ${res.code})`);

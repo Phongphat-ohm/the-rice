@@ -1,6 +1,6 @@
 # สถาปัตยกรรมระบบและ Tauri IPC API
 
-เอกสารนี้อธิบายสถาปัตยกรรมเชิงเทคนิค โครงสร้างโค้ด สูตรการคำนวณ ระบบสิทธิ์แบบ Permission-Based RBAC, รายการ Tauri IPC Commands ทั้งหมด **67 คำสั่ง**, และ Cloud Sync / Web View API ของ **The Rice (v2.0.0)**
+เอกสารนี้อธิบายสถาปัตยกรรมเชิงเทคนิค โครงสร้างโค้ด สูตรการคำนวณ ระบบสิทธิ์แบบ Permission-Based RBAC ครบทั้ง 3 ชั้น (UI / Desktop / Cloud), รายการ Tauri IPC Commands ทั้งหมด **68 คำสั่ง**, และ Cloud Sync / Web View API ของ **The Rice (v2.0.0)**
 
 ---
 
@@ -19,7 +19,7 @@
                                 ▼
 ┌───────────────────────────────────────────────────────────────────┐
 │  Backend (Rust / Tauri v2 — src-tauri/src/ + the-rice-core)       │
-│  - lib.rs: Startup init, daily backup, sync worker, 67 IPC cmds   │
+│  - lib.rs: Startup init, daily backup, sync worker, 68 IPC cmds   │
 │  - state.rs: AppState { db, session, paths, scale, sync_status }  │
 │  - security/rbac.rs: Argon2id + Permission-Based RBAC             │
 │  - domain/calculator.rs & milling: Delegated to the-rice-core     │
@@ -69,19 +69,23 @@
 
 - **การเข้ารหัสรหัสผ่าน**: Argon2id (`the_rice_core::auth::hash_password`) พร้อม random salt (`OsRng`) ต่อผู้ใช้ ความยาวรหัสผ่านขั้นต่ำ 4 ตัวอักษร
 - **Desktop Session**: เก็บ `Option<SessionUser>` ในหน่วยความจำ (`AppState.session`) ไม่มี Token บนดิสก์ (ปิดแอปแล้ว Session หาย) และบังคับเปลี่ยนรหัสผ่านเมื่อ `must_change_password = 1` ใน `require_auth`
-- **Permission-Based RBAC**: ตรวจสอบสิทธิ์ฝั่ง Backend ผ่าน `require_permission` / `require_any_permission` (`src-tauri/src/security/rbac.rs`) โดยคำนวณสิทธิ์จริงจาก `roles` + `role_permissions` + `user_permission_overrides` (บทบาทระบบเริ่มต้นคือ `super_admin` และ `operator` และสามารถสร้าง Custom Roles ได้พร้อมป้องกัน Privilege Escalation และการระงับ `super_admin` คนสุดท้าย)
+- **Permission-Based RBAC (3 ชั้น)**:
+  - **ชั้น Frontend UI (`src/`)**: ซ่อนปุ่ม แถบทำรายการ และคีย์ลัดที่ไม่มีสิทธิ์ทั้งหมด (เช่น ปุ่มสร้างใน Empty State, แถบสแกนคิวชั่งออก/คีย์ลัด `F3`, การ์ดสต็อก Dashboard ตามหลัก Least Privilege) พร้อม Guard ใน Modal/Handler และรีเฟรช `getCurrentUser()` อัตโนมัติเมื่อเกิด Sync/SSE, Restore Backup, Re-sync จาก Cloud หรือเปลี่ยนสถานะผู้ใช้
+  - **ชั้น Desktop Backend (`src-tauri/src/security/rbac.rs`)**: ตรวจสอบสิทธิ์สดจาก SQLite ผ่าน `require_active_auth` / `require_permission` / `require_any_permission` โดยคำนวณสิทธิ์จริงจาก `roles` + `role_permissions` + `user_permission_overrides` ป้องกัน Privilege Escalation (รวมสิทธิ์เดิมของเป้าหมายใน `update_user`/`update_user_status`/`reset_user_password`), ป้องกันการระงับ `super_admin` คนสุดท้าย, ตรวจข้ามประเภทบิล `buy`/`sell` และแยกสิทธิ์ไฟล์ส่งออกตามนามสกุล
+  - **ชั้น Cloud Server (`crates/the-rice-server`)**: ตรวจสิทธิ์สดจาก PostgreSQL ทุกคำขอ, บังคับ RBAC รายตารางและราย operation ใน `sync/push`, กรองข้อมูลและลบ `password_hash` ใน `sync/pull` สำหรับ non-device clients, ป้องกัน cross-tenant upsert ด้วย `WHERE <table>.mill_id = $2` และบังคับ `WEB_WRITE_ENABLED` ฝั่งเซิร์ฟเวอร์
 
 ---
 
-## 4. รายการ Tauri IPC Commands (ทั้งหมด 67 คำสั่ง)
+## 4. รายการ Tauri IPC Commands (ทั้งหมด 68 คำสั่ง)
 
-ลงทะเบียนใน `src-tauri/src/lib.rs:53-121` และเรียกผ่าน `src/lib/api.ts` (Transport Adapter)
+ลงทะเบียนใน `src-tauri/src/lib.rs:54-123` และเรียกผ่าน `src/lib/api.ts` (Transport Adapter)
 
 ### 4.1 Setup (`commands/setup_cmd.rs`)
 | Command | สิทธิ์ | หน้าที่ |
 | :--- | :--- | :--- |
 | `get_setup_status` | Public | ตรวจสอบว่ามีผู้ใช้ผู้ดูแลระบบแล้วหรือยัง |
 | `complete_initial_setup` | Public (ใช้ได้ครั้งเดียวเมื่อยังไม่มี admin) | บันทึกค่าเริ่มต้นโรงสี, สร้าง `super_admin`, สร้างโกดังแรก, สร้างสินค้าตัวอย่าง (optional) และล็อกอินทันที |
+| `complete_online_initial_setup` | Public (ใช้ได้ครั้งเดียว + บัญชี Cloud `super_admin`/`admin`) | เชื่อมต่อ Cloud Server, ลงทะเบียน Station Code, ดึงการตั้งค่าและซิงค์ข้อมูลทั้งหมดลงเครื่อง |
 
 ### 4.2 Authentication, Users & Roles (`commands/auth_cmd.rs`, `commands/role_cmd.rs`)
 | Command | สิทธิ์ | หน้าที่ |
@@ -116,7 +120,8 @@
 | `list_stock_movements` | `warehouse.view` | ดึงประวัติความเคลื่อนไหวสต็อก (จำกัด 1–2,000 รายการ) |
 | `adjust_stock` | `warehouse.adjust` | ปรับยอดสต็อก (`movement_type = 'adjust'`) |
 | `transfer_stock` | `warehouse.transfer` | โอนย้ายสินค้าระหว่าง 2 โกดัง (`transfer_out` + `transfer_in` ใน Transaction เดียว) |
-| `start_milling_batch` / `complete_milling_batch` / `edit_milling_batch` | `milling.manage` | เปิด ปิด และแก้ไขชุดสีข้าวพร้อมคำนวณผลผลิตและลงบัญชีสต็อกอัตโนมัติ |
+| `start_milling_batch` / `complete_milling_batch` | `milling.create` | เปิดและปิดชุดสีข้าวพร้อมคำนวณผลผลิตและลงบัญชีสต็อกอัตโนมัติ |
+| `edit_milling_batch` | `milling.edit` | แก้ไขข้อมูลชุดสีข้าวพร้อมบันทึก Revision Log และปรับยอดสต็อกส่วนต่าง |
 | `list_milling_batches` / `get_milling_batch` | `milling.view` | ค้นหาและดูรายละเอียดชุดสีข้าว |
 | `void_milling_batch` | `milling.void` | ยกเลิกชุดสีข้าวพร้อมเหตุผลและคืนยอดสต็อก (`void_reversal`) |
 
@@ -143,25 +148,26 @@
 | Command | สิทธิ์ | หน้าที่ |
 | :--- | :--- | :--- |
 | `get_public_branding` | Public | คืนเฉพาะชื่อโรงสีสำหรับหน้า Login (ไม่เปิดเผย `mill_tax_id` หรือ path บนเครื่อง) |
-| `get_settings` | Auth | อ่านค่าการตั้งค่าจาก `app_settings` พร้อม `data_dir` และ `backups_dir` |
+| `get_settings` | Active Auth (`data_dir`/`backups_dir` เฉพาะ `settings.general`/`settings.backup`) | อ่านค่าการตั้งค่าจาก `app_settings` พร้อมซ่อน path บนเครื่องสำหรับผู้ใช้ทั่วไป |
 | `update_settings` | `settings.general` | อัปเดตข้อมูลโรงสี, Prefix เอกสาร, โหมดปัดเศษ, การพิมพ์ และชื่อผู้ลงนาม |
 | `list_audit_logs` | `settings.audit` | ดึงประวัติ Audit Logs (1–1,000 รายการล่าสุด) |
-| `list_error_logs` | `settings.audit` | ดึงประวัติ Error Logs (1–1,000 รายการล่าสุด) |
+| `list_error_logs` | `settings.errors` | ดึงประวัติ Error Logs (1–1,000 รายการล่าสุด) |
 | `create_backup` / `list_backups` | `settings.backup` | สำรองฐานข้อมูลทันทีด้วย SQLite Online Backup API และแสดงรายการไฟล์ `.db` |
 | `restore_backup` | `settings.backup` (Offline เท่านั้น) | ตรวจความถูกต้องไฟล์สำรอง, สร้าง `therice_prerestore_*.db`, กู้คืนฐานข้อมูล และรัน migrations ซ้ำ |
-| `read_scale_status` | Auth | อ่านสถานะจาก `ScaleProvider` *(Stub — พร้อมเชื่อมต่อหัวอ่านในอนาคต)* |
-| `save_export_file` / `open_file_in_os` | Auth | บันทึกและเปิดไฟล์ `.pdf`/`.xlsx`/`.csv` เฉพาะภายใน `exports/` (ป้องกัน path traversal ข้าม OS) |
+| `read_scale_status` | `buy.*` / `sell.*` | อ่านสถานะจาก `ScaleProvider` *(Stub — พร้อมเชื่อมต่อหัวอ่านในอนาคต)* |
+| `save_export_file` / `open_file_in_os` | `.pdf`: `*.view` / `.xlsx`, `.csv`: `reports.export` | บันทึกและเปิดไฟล์เฉพาะนามสกุลที่อนุญาต (`.pdf`, `.xlsx`, `.csv`) ภายใน `exports/` (ป้องกัน path traversal ข้าม OS) |
 | `reset_system` | `settings.reset` + ยืนยันรหัสผ่าน (Offline เท่านั้น) | สร้าง `therice_prereset_*.db` แล้วล้างข้อมูลแบบ `transactions_only` หรือ `factory_reset` |
 
 ### 4.8 Online Sync & Legacy Migration (`commands/sync_cmd.rs` — Phase 4–5)
 | Command | สิทธิ์ | หน้าที่ |
 | :--- | :--- | :--- |
-| `get_sync_config` / `get_sync_status` | Auth | อ่านการตั้งค่าโหมด Online/Offline, Station Code และสถานะ Sync worker ปัจจุบัน |
+| `get_sync_config` / `get_sync_status` | Active Auth (`server_url`/`mill_id`/`device_id` เฉพาะ `settings.general`) | อ่านการตั้งค่าโหมด Online/Offline, Station Code และสถานะ Sync worker ปัจจุบัน |
 | `configure_online_sync` / `switch_to_offline_mode` | `settings.general` | เชื่อมต่อ Cloud Server, ลงทะเบียน Station Code หรือสลับกลับโหมด Offline |
-| `trigger_sync_now` | Auth | กระตุ้นให้ Background Sync Worker ทำการ Push/Pull ทันที |
+| `trigger_sync_now` | Active Auth | กระตุ้นให้ Background Sync Worker ทำการ Push/Pull ทันที |
 | `list_sync_conflicts` / `resolve_sync_conflict` | `settings.audit` / `settings.general` | ดูและตัดสินรายการขัดแย้งจากเครื่องชั่งหลายสถานี |
 | `resync_from_cloud` | `settings.backup` | สำรอง `therice_preresync_*.db` แล้วดึงข้อมูลจาก Cloud ลงมาสร้างฐานข้อมูลท้องถิ่นใหม่ทั้งหมด |
-| `migration_preflight` / `migration_upload` / `migration_verify_parity` / `migration_finalize_online` | `settings.general` | ขั้นตอนย้ายข้อมูลจาก `therice.db` เดิมขึ้น Cloud PostgreSQL พร้อมตรวจ Parity 100% ก่อนเปิดโหมด Online |
+| `migration_preflight` / `migration_verify_parity` | `settings.general` | ตรวจสอบความพร้อมก่อนย้ายข้อมูลและเทียบยอด Parity ระหว่าง SQLite กับ Cloud PostgreSQL |
+| `migration_upload` / `migration_finalize_online` | `settings.general` + `settings.backup` | อัปโหลดข้อมูลเดิมขึ้น Cloud PostgreSQL และสลับเครื่องเข้าสู่โหมด Online Sync |
 
 
 ---
@@ -204,18 +210,18 @@ Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
 | **Auth** | `POST /api/v1/auth/change-password` | Auth (รวม `must_change_password`) | เปลี่ยนรหัสผ่าน, เคลียร์ `must_change_password` และยกเลิก refresh tokens เดิม |
 | **Devices** | `POST /api/v1/devices/register` | `settings.general` | ผูก `device_id` กับ `station_code` (ห้ามซ้ำในโรงสีเดียวกัน → `409 Conflict`) |
 | **Devices** | `GET /api/v1/devices` | `settings.general` | แสดงรายการเครื่องชั่งที่ลงทะเบียนในโรงสี |
-| **Sync** | `POST /api/v1/sync/push` | Auth | รับ batch outbox แบบ Idempotent ตาม Hybrid Conflict Policy (Append-Only / State Machine + Conflict Queue / LWW) และแจ้งเตือนผ่าน SSE |
-| **Sync** | `GET /api/v1/sync/pull?cursor=&limit=` | Auth | ดึง Delta จาก `sync_events` เรียงตาม `seq` และอัปเดต `devices.last_pulled_cursor` |
+| **Sync** | `POST /api/v1/sync/push` | Auth + Per-Table/Op RBAC + Tenant `mill_id` Guard | รับ batch outbox แบบ Idempotent พร้อมตรวจสิทธิ์ทุกตาราง/operation (รวมป้องกัน privilege escalation บน `roles`/`users`), กันเขียนทับข้ามโรงสี และแจ้งเตือนผ่าน SSE |
+| **Sync** | `GET /api/v1/sync/pull?cursor=&limit=` | Auth + Device/Permission Filter | ดึง Delta จาก `sync_events` เรียงตาม `seq` (กรองตารางตามสิทธิ์และลบ `password_hash` ออกจาก `users` เมื่อไม่ใช่เครื่องชั่งที่ลงทะเบียน) และอัปเดต `devices.last_pulled_cursor` |
 | **Stream** | `GET /api/v1/sync/stream` | Auth (`Bearer` หรือ `?access_token=`) | Real-Time SSE แยก broadcast channel ตาม `mill_id` ส่ง `connected`, `sync_update`, `resync` และ `heartbeat` ทุก 20 วินาที |
 | **Reports** | `GET /api/v1/dashboard` | `dashboard.view` | สรุปยอดซื้อ/ขายวันนี้ (เขตเวลา `Asia/Bangkok`) และจำนวนรถรอชั่งออก |
 | **Reports** | `GET /api/v1/reports` | `reports.view` | รายงานสรุปตามช่วงวันที่ แยก `by_product`, `by_company`, `by_day` |
 | **Tickets** | `GET /api/v1/tickets`, `GET /api/v1/tickets/{id}` | `buy.view` / `sell.view` / `payments.view` / `reports.view` | ค้นหาและดูใบชั่งน้ำหนักตามสิทธิ์ประเภทบิล |
-| **Payments** | `POST /api/v1/payments/{ticket_id}/pay` | `payments.pay` | บันทึกชำระเงิน ตรวจ State Machine + เขียน `sync_events` และแจ้ง SSE |
-| **Warehouse** | `GET/POST/PUT /api/v1/warehouses`, `/stock-summary`, `/movements` | `warehouse.view` / `warehouse.manage` | จัดการโกดัง ดูยอดคงเหลือ (จัดกลุ่มด้วย `product_id`) และบัญชีสต็อก |
-| **Master** | `GET/POST/PUT /api/v1/master/companies`, `/products` | `companies.*` / `products.*` | จัดการข้อมูลคู่ค้าและสินค้าพร้อมบันทึก `sync_events` |
-| **Settings** | `GET/PUT /api/v1/settings` | Auth / `settings.general` | อ่านและแก้ไขค่าตั้งค่าโรงสี |
-| **Conflicts** | `GET /api/v1/conflicts`, `POST /api/v1/conflicts/{id}/resolve` | `settings.audit` / `settings.general` | ดูและตัดสินรายการขัดแย้ง (`keep_server`, `apply_incoming`, `dismiss`) |
-| **Migration** | `POST /api/v1/migration/import`, `GET /api/v1/migration/parity` | `settings.general` | นำเข้าข้อมูลจาก `therice.db` เดิมแบบ Idempotent Chunk (สูงสุด 500 แถว/ชุด) และเทียบยอด Parity |
+| **Payments** | `POST /api/v1/payments/{ticket_id}/pay` | `payments.pay` + `WEB_WRITE_ENABLED` | บันทึกชำระเงิน ตรวจ State Machine + เขียน `sync_events` และแจ้ง SSE |
+| **Warehouse** | `GET/POST/PUT /api/v1/warehouses`, `/stock-summary`, `/movements` | `warehouse.view` / `warehouse.manage` + `WEB_WRITE_ENABLED` | จัดการโกดัง ดูยอดคงเหลือ (จัดกลุ่มด้วย `product_id`) และบัญชีสต็อก |
+| **Master** | `GET/POST/PUT /api/v1/master/companies`, `/products` | `companies.*` / `products.*` + `WEB_WRITE_ENABLED` | จัดการข้อมูลคู่ค้าและสินค้าพร้อมบันทึก `sync_events` |
+| **Settings** | `GET/PUT /api/v1/settings` | `*.view` (`mill_tax_id` ซ่อนหากไม่มีสิทธิ์) / `settings.general` + `WEB_WRITE_ENABLED` | อ่านและแก้ไขค่าตั้งค่าโรงสี |
+| **Conflicts** | `GET /api/v1/conflicts`, `POST /api/v1/conflicts/{id}/resolve` | `settings.audit` / `settings.general` + `WEB_WRITE_ENABLED` | ดูและตัดสินรายการขัดแย้ง (`keep_server`, `apply_incoming`, `dismiss`) |
+| **Migration** | `POST /api/v1/migration/import`, `GET /api/v1/migration/parity` | `super_admin` / (`super_admin` หรือ `settings.general` + `settings.backup`) | นำเข้าข้อมูลจาก `therice.db` เดิมแบบ Idempotent Chunk (สูงสุด 500 แถว/ชุด) และเทียบยอด Parity |
 | **Web Config** | `GET /api/v1/web/config` | Public | คืนชื่อโรงสีและค่า Capability Flag (`web_write_enabled`) ให้ Web View |
 
 ---
@@ -236,8 +242,8 @@ Backend แยกเป็น Cargo Workspace (`Cargo.toml` ที่ root):
 
 - **Transport Adapter (`src/lib/api.ts`, `src/lib/transport/`)**:
   - `TauriIpcTransport`: เรียก Tauri `invoke` เมื่อรันบน Desktop
-  - `HttpApiTransport`: เรียก Cloud REST API (`/api/v1/...`) พร้อม Single-Flight JWT Auto-Refresh และ `UuidRegistry` เมื่อรันบน Browser (`pnpm build:web` → `dist-web/`)
-  - **Capability Gates**: หน้าจอต่างๆ ตรวจสอบ `RuntimeCapabilities` (`isDesktop`, `readOnlyMode`, `canWrite`) เพื่อซ่อน/ปิดปุ่มเขียนในโหมด Read-Only Web View และสลับเป็นเปิดเขียนได้ผ่าน `WEB_WRITE_ENABLED=true`
+  - `HttpApiTransport`: เรียก Cloud REST API (`/api/v1/...`) พร้อม Single-Flight JWT Auto-Refresh และ `UuidRegistry` เมื่อรันบน Browser (`pnpm build:web` → `dist-web/`) โดยล็อก API Base URL ไว้ที่ค่า `VITE_API_BASE_URL` ตอน build (หรือ same-origin) ไม่อนุญาตให้เปลี่ยน URL เซิร์ฟเวอร์จากหน้าล็อกอินหรือ `localStorage`
+  - **Capability Gates**: หน้าจอต่างๆ ตรวจสอบ `RuntimeCapabilities` (`isDesktop`, `readOnlyMode`, `canWrite`) เพื่อซ่อน/ปิดปุ่มเขียนในโหมด Read-Only Web View และสลับเป็นเปิดเขียนได้ผ่าน `WEB_WRITE_ENABLED=true` (บังคับตรวจซ้ำฝั่ง Server ทุก REST write route)
 - **Security Headers & CORS (Phase 7)**:
   - `the-rice-server` รองรับ `PORT` (สำหรับ Railway / Fly.io / Render), `LOG_FORMAT=json`, บังคับใช้ Security Headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`) และแจ้งเตือนเมื่อ `CORS_ORIGINS` ว่าง
   - `public/_headers` และ `public/_redirects` ถูกคัดลอกเข้า `dist-web/` อัตโนมัติ พร้อม CSP ที่อนุญาต `blob:` และ `data:` สำหรับพรีวิว `pdfmake` และตราประทับ Canvas

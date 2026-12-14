@@ -44,6 +44,7 @@ interface Props {
   onSyncStatusChange?: (s: SyncStatus) => void;
   onSettingsUpdated: (s: AppSettings) => void;
   onUserUpdated: (u: SessionUser) => void;
+  onSessionRefresh?: () => Promise<void>;
   onFactoryReset: () => void;
 }
 
@@ -67,6 +68,7 @@ export function SettingsPage({
   onSyncStatusChange,
   onSettingsUpdated,
   onUserUpdated,
+  onSessionRefresh,
   onFactoryReset,
 }: Props) {
   const caps = useCapabilities();
@@ -142,15 +144,32 @@ export function SettingsPage({
   };
 
   useEffect(() => {
-    if (initialTab === "sync" && canGeneral) setSection("sync");
-    else if (initialTab === "conflicts" && (canGeneral || canAudit)) setSection("conflicts");
-  }, [initialTab, canGeneral, canAudit]);
+    if (initialTab === "sync" && caps.isDesktop && canGeneral) setSection("sync");
+    else if (initialTab === "conflicts" && canConflicts) setSection("conflicts");
+  }, [initialTab, caps.isDesktop, canGeneral, canConflicts]);
+
+  useEffect(() => {
+    const allowed =
+      section === "password" ||
+      ((section === "mill" || section === "printing") && canGeneral) ||
+      (section === "sync" && caps.isDesktop && canGeneral) ||
+      (section === "migration" && canGeneral && canBackup) ||
+      (section === "conflicts" && canConflicts) ||
+      (section === "audit" && canAudit) ||
+      (section === "errors" && canErrors) ||
+      (section === "backup" && canBackup) ||
+      (section === "reset" && canReset);
+    if (!allowed) {
+      setSection("password");
+    }
+  }, [section, caps.isDesktop, canGeneral, canBackup, canConflicts, canAudit, canErrors, canReset]);
 
   useEffect(() => {
     void loadSectionData(section);
   }, [section]);
 
   const handleResyncFromCloud = async () => {
+    if (!canBackup) return;
     const ok = await swal.confirm({
       title: "Re-sync สร้างฐานข้อมูลใหม่จาก Cloud?",
       text: "ระบบจะสำรองฐานข้อมูลเครื่องนี้ไว้ก่อน จากนั้นล้างข้อมูลในเครื่องและดึงข้อมูลล่าสุดทั้งหมดจาก Cloud กลับมาใหม่",
@@ -165,6 +184,14 @@ export function SettingsPage({
       if (onSyncStatusChange) {
         onSyncStatusChange(await api.getSyncStatus());
       }
+      try {
+        onSettingsUpdated(await api.getSettings());
+      } catch {
+        // Ignore if settings refresh fails
+      }
+      if (onSessionRefresh) {
+        await onSessionRefresh();
+      }
       await swal.alertSuccess(
         "Re-sync จาก Cloud สำเร็จ",
         `ดึงข้อมูลกลับมา ${res.pulled_events} รายการ (สำรองข้อมูลเดิมไว้ที่ ${res.backup_filename})`
@@ -177,6 +204,7 @@ export function SettingsPage({
   };
 
   const handleSaveSettings = async () => {
+    if (!canWriteGeneral) return;
     setSaving(true);
     try {
       const updated = await api.updateSettings({
@@ -225,6 +253,7 @@ export function SettingsPage({
   };
 
   const handleCreateBackup = async () => {
+    if (!canBackup) return;
     setSaving(true);
     try {
       const info = await api.createBackup();
@@ -238,6 +267,7 @@ export function SettingsPage({
   };
 
   const handleRestoreBackup = async (fullPath: string) => {
+    if (!canBackup) return;
     const ok = await swal.confirm({
       title: "ยืนยันการกู้คืนฐานข้อมูล?",
       text: "ระบบจะสำรองฐานข้อมูลปัจจุบันไว้ให้อัตโนมัติก่อนกู้คืนจากไฟล์ที่เลือก",
@@ -249,6 +279,14 @@ export function SettingsPage({
     try {
       const safetyName = await api.restoreBackup(fullPath);
       setBackups(await api.listBackups());
+      try {
+        onSettingsUpdated(await api.getSettings());
+      } catch {
+        // Ignore if settings refresh fails
+      }
+      if (onSessionRefresh) {
+        await onSessionRefresh();
+      }
       void swal.alertSuccess("กู้คืนฐานข้อมูลสำเร็จ", `สำรองชุดเดิมไว้ที่ ${safetyName}`);
     } catch (err) {
       void swal.alertError("กู้คืนฐานข้อมูลไม่สำเร็จ", String(err));
@@ -258,7 +296,7 @@ export function SettingsPage({
   };
 
   const handleBrowseRestore = async () => {
-    if (!caps.isDesktop) return;
+    if (!caps.isDesktop || !canBackup) return;
     const { open } = await import("@tauri-apps/plugin-dialog");
     const selected = await open({
       multiple: false,
@@ -270,7 +308,7 @@ export function SettingsPage({
   };
 
   const handleExecuteReset = async () => {
-    if (!resetMode) return;
+    if (!canReset || !resetMode) return;
     if (resetConfirmText.trim().toUpperCase() !== "RESET") {
       void swal.toastError('กรุณาพิมพ์คำว่า "RESET" เพื่อยืนยัน');
       return;
@@ -631,7 +669,7 @@ export function SettingsPage({
             </div>
           )}
 
-          {section === "sync" && canGeneral && syncStatus && onSyncStatusChange && (
+          {section === "sync" && caps.isDesktop && canGeneral && syncStatus && onSyncStatusChange && (
             <OnlineSyncSettingsPanel
               syncStatus={syncStatus}
               onSyncStatusChange={onSyncStatusChange}
@@ -647,9 +685,9 @@ export function SettingsPage({
             />
           )}
 
-          {section === "conflicts" && (canGeneral || canAudit) && (
+          {section === "conflicts" && canConflicts && (
             <SyncConflictsPanel
-              canResolve={canGeneral}
+              canResolve={canWriteGeneral}
               onResolved={() => {
                 if (onSyncStatusChange) {
                   void api.getSyncStatus().then(onSyncStatusChange).catch(() => {});

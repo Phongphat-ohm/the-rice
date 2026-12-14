@@ -102,6 +102,7 @@ pub async fn resolve_conflict(
     Json(req): Json<ResolveConflictRequest>,
 ) -> ServerResult<Json<SyncConflictRow>> {
     auth.require_permission("settings.general")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
 
     let action = req.action.trim();
     if !matches!(action, "keep_server" | "apply_incoming" | "dismiss") {

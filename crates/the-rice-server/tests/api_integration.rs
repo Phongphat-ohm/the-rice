@@ -77,7 +77,8 @@ async fn phase3_full_api_sync_sse_and_rbac_integration() {
 
     MIGRATOR.run(&pool).await.expect("run migrations");
 
-    let config = ServerConfig::for_tests(url);
+    let mut config = ServerConfig::for_tests(url);
+    config.web_write_enabled = true;
     let state = AppState::new(pool.clone(), config);
     let app = build_router(state.clone());
 

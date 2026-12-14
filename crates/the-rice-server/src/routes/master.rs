@@ -287,6 +287,7 @@ async fn upsert_warehouse_inner(
     req: UpsertCloudWarehouseRequest,
 ) -> ServerResult<CloudWarehouse> {
     auth.require_permission("warehouse.manage")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim();
     if code.is_empty() || name.is_empty() {
@@ -516,6 +517,7 @@ async fn upsert_company_inner(
     req: UpsertCloudCompanyRequest,
 ) -> ServerResult<CloudCompany> {
     auth.require_permission("companies.manage")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim();
     if code.is_empty() || name.is_empty() {
@@ -666,6 +668,7 @@ async fn upsert_product_inner(
     req: UpsertCloudProductRequest,
 ) -> ServerResult<CloudProduct> {
     auth.require_permission("products.manage")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
     let code = req.code.trim().to_uppercase();
     let name = req.name.trim();
     if code.is_empty() || name.is_empty() {
@@ -777,6 +780,25 @@ pub async fn get_settings(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> ServerResult<Json<CloudAppSettings>> {
+    auth.require_any_permission(&[
+        "dashboard.view",
+        "buy.view",
+        "sell.view",
+        "payments.view",
+        "milling.view",
+        "warehouse.view",
+        "products.view",
+        "companies.view",
+        "reports.view",
+        "settings.general",
+    ])?;
+    let can_see_sensitive = auth.has_any_permission(&[
+        "settings.general",
+        "buy.view",
+        "sell.view",
+        "payments.view",
+        "dashboard.view",
+    ]);
     let row = sqlx::query(
         "SELECT id, mill_id, mill_name, mill_address, mill_phone, mill_tax_id,
                 buy_prefix, sell_prefix, rounding_mode, default_paper_size, queue_slip_width,
@@ -795,7 +817,11 @@ pub async fn get_settings(
         mill_name: row.get("mill_name"),
         mill_address: row.get("mill_address"),
         mill_phone: row.get("mill_phone"),
-        mill_tax_id: row.get("mill_tax_id"),
+        mill_tax_id: if can_see_sensitive {
+            row.get("mill_tax_id")
+        } else {
+            String::new()
+        },
         buy_prefix: row.get("buy_prefix"),
         sell_prefix: row.get("sell_prefix"),
         rounding_mode: row.get("rounding_mode"),
@@ -817,6 +843,7 @@ pub async fn update_settings(
     Json(req): Json<UpdateCloudSettingsRequest>,
 ) -> ServerResult<Json<CloudAppSettings>> {
     auth.require_permission("settings.general")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
     if req.mill_name.trim().is_empty() {
         return Err(ServerError::BadRequest("กรุณากรอกชื่อโรงสี".into()));
     }

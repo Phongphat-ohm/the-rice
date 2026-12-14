@@ -116,6 +116,7 @@ export function WarehousePage({ user }: { user: SessionUser }) {
   }, [stockRows]);
 
   const handleSaveWarehouse = async () => {
+    if (!canManage) return;
     setSaving(true);
     try {
       await api.upsertWarehouse({
@@ -137,6 +138,7 @@ export function WarehousePage({ user }: { user: SessionUser }) {
   };
 
   const handleAdjustStock = async () => {
+    if (!canAdjust) return;
     const prod = products.find((p) => p.id === Number(adjProdId));
     if (!adjWhId || !prod) {
       void swal.toastError("กรุณาเลือกโกดังและสินค้า");
@@ -165,6 +167,7 @@ export function WarehousePage({ user }: { user: SessionUser }) {
   };
 
   const handleTransferStock = async () => {
+    if (!canTransfer) return;
     const prod = products.find((p) => p.id === Number(trfProdId));
     if (!trfFromId || !trfToId || !prod) {
       void swal.toastError("กรุณาเลือกโกดังต้นทาง ปลายทาง และสินค้า");

@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
+use the_rice_core::auth::validate_permission_keys;
 use the_rice_core::sync_rules::{
     evaluate_append_only, evaluate_lww_conflict, evaluate_ticket_sync_conflict, ConflictDecision,
     PaymentStatus, TicketStatus, TicketSyncSnapshot,
@@ -9,6 +10,7 @@ use the_rice_core::sync_rules::{
 use uuid::Uuid;
 
 use crate::error::{ServerError, ServerResult};
+use crate::middleware::auth::AuthContext;
 
 // ---------------------------------------------------------------------------
 // Sync Wire DTOs
@@ -79,15 +81,237 @@ pub struct PullResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Sync RBAC Authorization Helpers
+// ---------------------------------------------------------------------------
+
+pub fn authorize_push_event(auth: &AuthContext, ev: &PushEvent) -> Result<(), String> {
+    // Always validate permission keys for roles regardless of super_admin
+    if ev.entity_table == "roles" {
+        if let Some(perms) = ev.payload.get("permissions").and_then(|v| v.as_array()) {
+            let keys: Vec<String> = perms
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect();
+            if let Err(e) = validate_permission_keys(&keys) {
+                return Err(e.to_string());
+            }
+        }
+    }
+
+    if auth.is_super_admin {
+        return Ok(());
+    }
+
+    let p = &ev.payload;
+    match ev.entity_table.as_str() {
+        "roles" => {
+            if !auth.has_permission("settings.roles") {
+                return Err("ต้องมีสิทธิ์จัดการบทบาทและสิทธิ์ (settings.roles)".into());
+            }
+            if bool_field(p, "is_super_admin").unwrap_or(false) {
+                return Err("เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่สร้างหรือแก้ไขบทบาทผู้ดูแลระบบสูงสุดได้".into());
+            }
+            if let Some(perms) = p.get("permissions").and_then(|v| v.as_array()) {
+                for perm in perms.iter().filter_map(|v| v.as_str()) {
+                    if !auth.has_permission(perm) {
+                        return Err(format!("ไม่สามารถมอบสิทธิ์ '{perm}' ที่ตนเองไม่มีได้"));
+                    }
+                }
+            }
+            Ok(())
+        }
+        "users" => {
+            if !auth.has_permission("settings.users") {
+                return Err("ต้องมีสิทธิ์จัดการผู้ใช้งานระบบ (settings.users)".into());
+            }
+            let target_role = str_field(p, "role").unwrap_or_default();
+            if target_role == "admin" || bool_field(p, "is_super_admin").unwrap_or(false) {
+                return Err("เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการบัญชีผู้ดูแลระบบสูงสุดได้".into());
+            }
+            Ok(())
+        }
+        "app_settings" => {
+            if !auth.has_permission("settings.general") {
+                return Err("ต้องมีสิทธิ์ตั้งค่าข้อมูลโรงสี (settings.general)".into());
+            }
+            Ok(())
+        }
+        "companies" => {
+            if !auth.has_permission("companies.manage") {
+                return Err("ต้องมีสิทธิ์จัดการข้อมูลคู่ค้า (companies.manage)".into());
+            }
+            Ok(())
+        }
+        "warehouses" => {
+            if !auth.has_permission("warehouse.manage") {
+                return Err("ต้องมีสิทธิ์จัดการคลังสินค้า (warehouse.manage)".into());
+            }
+            Ok(())
+        }
+        "products" => {
+            if !auth.has_permission("products.manage") {
+                return Err("ต้องมีสิทธิ์จัดการข้อมูลสินค้า (products.manage)".into());
+            }
+            Ok(())
+        }
+        "weigh_tickets" => {
+            let tx_type = str_field(p, "transaction_type").unwrap_or_else(|| "buy".into());
+            let (create_perm, void_perm) = if tx_type == "sell" {
+                ("sell.create", "sell.void")
+            } else {
+                ("buy.create", "buy.void")
+            };
+            let status = str_field(p, "status").unwrap_or_else(|| "pending_out".into());
+            let payment_status = str_field(p, "payment_status").unwrap_or_else(|| "unpaid".into());
+            if status == "voided" {
+                if !auth.has_permission(void_perm) {
+                    return Err(format!("ต้องมีสิทธิ์ยกเลิกบิล ({void_perm})"));
+                }
+                return Ok(());
+            }
+            if payment_status == "paid" && status == "completed" {
+                if !auth.has_any_permission(&["payments.pay", create_perm]) {
+                    return Err(format!("ต้องมีสิทธิ์ชำระเงินหรือบันทึกบิล (payments.pay หรือ {create_perm})"));
+                }
+                return Ok(());
+            }
+            if !auth.has_permission(create_perm) {
+                return Err(format!("ต้องมีสิทธิ์บันทึกบิล ({create_perm})"));
+            }
+            Ok(())
+        }
+        "milling_batches" => {
+            let status = str_field(p, "status").unwrap_or_else(|| "in_progress".into());
+            if status == "voided" {
+                if !auth.has_permission("milling.void") {
+                    return Err("ต้องมีสิทธิ์ยกเลิกรอบสีข้าว (milling.void)".into());
+                }
+            } else if ev.operation == "update" {
+                if !auth.has_any_permission(&["milling.create", "milling.edit"]) {
+                    return Err("ต้องมีสิทธิ์จัดการหรือแก้ไขรอบสีข้าว (milling.create / milling.edit)".into());
+                }
+            } else if !auth.has_permission("milling.create") {
+                return Err("ต้องมีสิทธิ์เปิดรอบสีข้าว (milling.create)".into());
+            }
+            Ok(())
+        }
+        "milling_revisions" => {
+            if !auth.has_any_permission(&["milling.create", "milling.edit", "milling.void"]) {
+                return Err("ต้องมีสิทธิ์จัดการรอบสีข้าว".into());
+            }
+            Ok(())
+        }
+        "stock_movements" => {
+            let mv_type = str_field(p, "movement_type").unwrap_or_default();
+            let allowed = match mv_type.as_str() {
+                "adjust" => auth.has_permission("warehouse.adjust"),
+                "transfer_in" | "transfer_out" => auth.has_permission("warehouse.transfer"),
+                "buy_in" => auth.has_permission("buy.create"),
+                "sell_out" => auth.has_permission("sell.create"),
+                "milling_in" | "milling_out" => {
+                    auth.has_any_permission(&["milling.create", "milling.edit"])
+                }
+                "void_reversal" => {
+                    auth.has_any_permission(&["buy.void", "sell.void", "milling.void"])
+                }
+                _ => false,
+            };
+            if !allowed {
+                return Err(format!("ไม่มีสิทธิ์บันทึกรายการสต็อกประเภท '{mv_type}'"));
+            }
+            Ok(())
+        }
+        "audit_logs" => {
+            if let Some(u) = str_field(p, "username").filter(|s| !s.is_empty()) {
+                if !u.eq_ignore_ascii_case(&auth.username) {
+                    return Err("ไม่สามารถส่งบันทึก Audit Log แทนผู้ใช้อื่นได้".into());
+                }
+            }
+            Ok(())
+        }
+        other => Err(format!("ไม่รองรับตาราง '{other}' ในการ Sync")),
+    }
+}
+
+pub fn filter_pull_event(
+    auth: &AuthContext,
+    is_registered_device: bool,
+    mut ev: PullEvent,
+) -> Option<PullEvent> {
+    if is_registered_device {
+        return Some(ev);
+    }
+
+    let allowed = match ev.entity_table.as_str() {
+        "companies" => auth.has_any_permission(&[
+            "companies.view",
+            "companies.manage",
+            "buy.view",
+            "sell.view",
+            "payments.view",
+            "reports.view",
+        ]),
+        "products" => auth.has_any_permission(&[
+            "products.view",
+            "products.manage",
+            "buy.view",
+            "sell.view",
+            "milling.view",
+            "warehouse.view",
+            "reports.view",
+        ]),
+        "warehouses" => auth.has_any_permission(&[
+            "warehouse.view",
+            "warehouse.manage",
+            "buy.view",
+            "sell.view",
+            "milling.view",
+            "products.view",
+        ]),
+        "stock_movements" => auth.has_permission("warehouse.view"),
+        "weigh_tickets" => {
+            let tx_type = str_field(&ev.payload, "transaction_type").unwrap_or_default();
+            if auth.has_any_permission(&["dashboard.view", "payments.view", "reports.view"]) {
+                true
+            } else if tx_type == "sell" {
+                auth.has_permission("sell.view")
+            } else {
+                auth.has_permission("buy.view")
+            }
+        }
+        "milling_batches" | "milling_revisions" => auth.has_permission("milling.view"),
+        "roles" => auth.has_any_permission(&["settings.roles", "settings.users"]),
+        "users" => auth.has_permission("settings.users"),
+        "audit_logs" => auth.has_permission("settings.audit"),
+        "app_settings" => auth.has_permission("settings.general"),
+        _ => auth.is_super_admin,
+    };
+
+    if !allowed {
+        return None;
+    }
+
+    // Never expose password hashes to non-device sync pull clients
+    if ev.entity_table == "users" {
+        if let Some(obj) = ev.payload.as_object_mut() {
+            obj.remove("password_hash");
+        }
+    }
+
+    Some(ev)
+}
+
+// ---------------------------------------------------------------------------
 // Public Sync Engine Entrypoints
 // ---------------------------------------------------------------------------
 
 pub async fn process_push_batch(
     pool: &PgPool,
-    mill_id: Uuid,
+    auth: &AuthContext,
     device_id: &str,
     events: Vec<PushEvent>,
 ) -> ServerResult<PushResponse> {
+    let mill_id = auth.mill_id;
     if events.len() > 500 {
         return Err(ServerError::BadRequest(
             "ส่งข้อมูล Sync ได้สูงสุด 500 รายการต่อครั้ง".into(),
@@ -103,6 +327,14 @@ pub async fn process_push_batch(
             results.push(PushEventResult::Rejected {
                 event_id: ev.event_id,
                 reason: format!("operation ไม่ถูกต้อง: {}", ev.operation),
+            });
+            continue;
+        }
+
+        if let Err(reason) = authorize_push_event(auth, &ev) {
+            results.push(PushEventResult::Rejected {
+                event_id: ev.event_id,
+                reason,
             });
             continue;
         }
@@ -140,11 +372,25 @@ pub async fn process_push_batch(
 
 pub async fn pull_events(
     pool: &PgPool,
-    mill_id: Uuid,
+    auth: &AuthContext,
     cursor: i64,
     limit: i64,
-    device_id: Option<&str>,
 ) -> ServerResult<PullResponse> {
+    let mill_id = auth.mill_id;
+    let device_id = auth.device_id.as_deref();
+    let is_registered_device: bool = if let Some(dev) = device_id.filter(|d| !d.trim().is_empty()) {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE mill_id = $1 AND device_id = $2)",
+        )
+        .bind(mill_id)
+        .bind(dev)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(false)
+    } else {
+        false
+    };
+
     let safe_limit = limit.clamp(1, 1000);
     let fetch_limit = safe_limit + 1;
 
@@ -162,7 +408,7 @@ pub async fn pull_events(
     .await?;
 
     let has_more = rows.len() as i64 > safe_limit;
-    let events: Vec<PullEvent> = rows
+    let raw_events: Vec<PullEvent> = rows
         .into_iter()
         .take(safe_limit as usize)
         .map(|r| PullEvent {
@@ -177,19 +423,25 @@ pub async fn pull_events(
         })
         .collect();
 
-    let next_cursor = events.last().map(|e| e.seq).unwrap_or(cursor);
+    let next_cursor = raw_events.last().map(|e| e.seq).unwrap_or(cursor);
+    let events: Vec<PullEvent> = raw_events
+        .into_iter()
+        .filter_map(|ev| filter_pull_event(auth, is_registered_device, ev))
+        .collect();
     let latest_seq = get_latest_seq(pool, mill_id).await?;
 
-    if let Some(dev) = device_id.filter(|d| !d.trim().is_empty()) {
-        let _ = sqlx::query(
-            "UPDATE devices SET last_pulled_cursor = GREATEST(last_pulled_cursor, $3), updated_at = now()
-             WHERE mill_id = $1 AND device_id = $2",
-        )
-        .bind(mill_id)
-        .bind(dev)
-        .bind(next_cursor)
-        .execute(pool)
-        .await;
+    if is_registered_device {
+        if let Some(dev) = device_id.filter(|d| !d.trim().is_empty()) {
+            let _ = sqlx::query(
+                "UPDATE devices SET last_pulled_cursor = GREATEST(last_pulled_cursor, $3), updated_at = now()
+                 WHERE mill_id = $1 AND device_id = $2",
+            )
+            .bind(mill_id)
+            .bind(dev)
+            .bind(next_cursor)
+            .execute(pool)
+            .await;
+        }
     }
 
     Ok(PullResponse {
@@ -759,7 +1011,8 @@ pub async fn upsert_weigh_ticket_row(
             version = GREATEST(weigh_tickets.version, EXCLUDED.version),
             updated_at = EXCLUDED.updated_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE weigh_tickets.mill_id = $2",
     )
     .bind(ticket_id)
     .bind(mill_id)
@@ -932,7 +1185,8 @@ async fn apply_milling_batch(
             version = GREATEST(milling_batches.version, EXCLUDED.version),
             updated_at = EXCLUDED.updated_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE milling_batches.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1055,7 +1309,8 @@ async fn apply_company(
             updated_at = EXCLUDED.updated_at,
             deleted_at = EXCLUDED.deleted_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE companies.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1131,7 +1386,8 @@ async fn apply_warehouse(
             updated_at = EXCLUDED.updated_at,
             deleted_at = EXCLUDED.deleted_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE warehouses.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1209,7 +1465,8 @@ async fn apply_product(
             updated_at = EXCLUDED.updated_at,
             deleted_at = EXCLUDED.deleted_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE products.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1282,7 +1539,8 @@ async fn apply_role(
             updated_at = EXCLUDED.updated_at,
             deleted_at = EXCLUDED.deleted_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE roles.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1298,6 +1556,21 @@ async fn apply_role(
     .bind(created_at)
     .execute(&mut **tx)
     .await?;
+
+    let role_belongs_to_mill: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM roles WHERE id = $1 AND mill_id = $2)",
+    )
+    .bind(ev.entity_uuid)
+    .bind(mill_id)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    if !role_belongs_to_mill {
+        return Ok(PushEventResult::Rejected {
+            event_id: ev.event_id,
+            reason: "ไม่พบบทบาทในโรงสีนี้ (mill_id mismatch)".into(),
+        });
+    }
 
     if let Some(perms) = p.get("permissions").and_then(|v| v.as_array()) {
         sqlx::query("DELETE FROM role_permissions WHERE role_id = $1")
@@ -1375,7 +1648,8 @@ async fn apply_user(
             updated_at = EXCLUDED.updated_at,
             deleted_at = EXCLUDED.deleted_at,
             synced_at = now(),
-            origin_device_id = EXCLUDED.origin_device_id",
+            origin_device_id = EXCLUDED.origin_device_id
+         WHERE users.mill_id = $2",
     )
     .bind(ev.entity_uuid)
     .bind(mill_id)
@@ -1630,5 +1904,125 @@ fn opt_ts(v: &Value, key: &str) -> ServerResult<Option<DateTime<Utc>>> {
         _ => Err(ServerError::BadRequest(format!(
             "รูปแบบเวลาในฟิลด์ '{key}' ไม่ถูกต้อง"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mock_auth(is_super_admin: bool, perms: &[&str]) -> AuthContext {
+        AuthContext {
+            user_id: Uuid::now_v7(),
+            mill_id: Uuid::now_v7(),
+            username: "staff1".into(),
+            full_name: "พนักงานทดสอบ".into(),
+            role: if is_super_admin { "admin".into() } else { "operator".into() },
+            role_id: Some(Uuid::now_v7()),
+            role_code: if is_super_admin { "super_admin".into() } else { "viewer".into() },
+            role_name: "ทดสอบ".into(),
+            is_super_admin,
+            must_change_password: false,
+            device_id: None,
+            permissions: perms.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn make_push(table: &str, op: &str, payload: Value) -> PushEvent {
+        PushEvent {
+            event_id: Uuid::now_v7(),
+            entity_table: table.into(),
+            entity_uuid: Uuid::now_v7(),
+            operation: op.into(),
+            payload,
+        }
+    }
+
+    #[test]
+    fn test_authorize_push_event_blocks_privilege_escalation_and_cross_type() {
+        let zero = mock_auth(false, &[]);
+        assert!(authorize_push_event(&zero, &make_push("users", "update", json!({"role": "admin"}))).is_err());
+        assert!(authorize_push_event(&zero, &make_push("roles", "insert", json!({"is_super_admin": true}))).is_err());
+        assert!(authorize_push_event(&zero, &make_push("weigh_tickets", "insert", json!({"transaction_type": "buy"}))).is_err());
+
+        // Non-super-admin with settings.roles cannot create super_admin role or escalate permissions
+        let role_mgr = mock_auth(false, &["settings.roles", "buy.view"]);
+        assert!(authorize_push_event(
+            &role_mgr,
+            &make_push("roles", "insert", json!({"is_super_admin": true, "permissions": ["buy.view"]}))
+        ).is_err());
+        assert!(authorize_push_event(
+            &role_mgr,
+            &make_push("roles", "insert", json!({"is_super_admin": false, "permissions": ["settings.reset"]}))
+        ).is_err());
+        assert!(authorize_push_event(
+            &role_mgr,
+            &make_push("roles", "insert", json!({"is_super_admin": false, "permissions": ["buy.view"]}))
+        ).is_ok());
+
+        // buy.create-only user cannot push sell ticket or void ticket
+        let buyer = mock_auth(false, &["buy.create"]);
+        assert!(authorize_push_event(
+            &buyer,
+            &make_push("weigh_tickets", "insert", json!({"transaction_type": "buy", "status": "pending_out"}))
+        ).is_ok());
+        assert!(authorize_push_event(
+            &buyer,
+            &make_push("weigh_tickets", "insert", json!({"transaction_type": "sell", "status": "pending_out"}))
+        ).is_err());
+        assert!(authorize_push_event(
+            &buyer,
+            &make_push("weigh_tickets", "update", json!({"transaction_type": "buy", "status": "voided"}))
+        ).is_err());
+        assert!(authorize_push_event(
+            &buyer,
+            &make_push("stock_movements", "insert", json!({"movement_type": "buy_in"}))
+        ).is_ok());
+        assert!(authorize_push_event(
+            &buyer,
+            &make_push("stock_movements", "insert", json!({"movement_type": "sell_out"}))
+        ).is_err());
+    }
+
+    #[test]
+    fn test_filter_pull_event_redacts_password_hash_and_scopes_tables() {
+        let user_ev = PullEvent {
+            seq: 1,
+            event_id: Uuid::now_v7(),
+            entity_table: "users".into(),
+            entity_uuid: Uuid::now_v7(),
+            operation: "insert".into(),
+            payload: json!({"username": "u1", "password_hash": "$argon2id$secret"}),
+            origin_device_id: "S1".into(),
+            created_at: Utc::now(),
+        };
+
+        // Zero-permission non-device user cannot pull users
+        let zero = mock_auth(false, &[]);
+        assert!(filter_pull_event(&zero, false, user_ev.clone()).is_none());
+
+        // User with settings.users (non-device) can pull users, but password_hash MUST be stripped
+        let user_mgr = mock_auth(false, &["settings.users"]);
+        let filtered = filter_pull_event(&user_mgr, false, user_ev.clone()).unwrap();
+        assert!(filtered.payload.get("password_hash").is_none());
+        assert_eq!(filtered.payload["username"], "u1");
+
+        // Registered desktop station retains password_hash for offline authentication
+        let station_ev = filter_pull_event(&zero, true, user_ev).unwrap();
+        assert!(station_ev.payload.get("password_hash").is_some());
+
+        // buy.view-only non-device user cannot pull sell tickets
+        let buy_only = mock_auth(false, &["buy.view"]);
+        let sell_ev = PullEvent {
+            seq: 2,
+            event_id: Uuid::now_v7(),
+            entity_table: "weigh_tickets".into(),
+            entity_uuid: Uuid::now_v7(),
+            operation: "insert".into(),
+            payload: json!({"transaction_type": "sell"}),
+            origin_device_id: "S1".into(),
+            created_at: Utc::now(),
+        };
+        assert!(filter_pull_event(&buy_only, false, sell_ev).is_none());
     }
 }

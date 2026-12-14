@@ -200,6 +200,7 @@ export function UsersManagementPanel({ user, onSessionRefresh }: Props) {
       await api.updateUserStatus(target.id, !target.is_active);
       void swal.toastSuccess("อัปเดตสถานะผู้ใช้แล้ว");
       await loadData();
+      await onSessionRefresh();
     } catch (err) {
       void swal.alertError("ไม่สามารถอัปเดตสถานะได้", String(err));
     }
@@ -223,6 +224,7 @@ export function UsersManagementPanel({ user, onSessionRefresh }: Props) {
       setResetPw("");
       setResetPwConfirm("");
       await loadData();
+      await onSessionRefresh();
     } catch (err) {
       void swal.alertError("รีเซ็ตรหัสผ่านไม่สำเร็จ", String(err));
     } finally {
@@ -260,8 +262,20 @@ export function UsersManagementPanel({ user, onSessionRefresh }: Props) {
     return { grants, denies, total: grants + denies };
   }, [overrideMap]);
 
-  const canManageTarget = (target: UserInfo) =>
-    user.is_super_admin || !target.is_super_admin;
+  const canManageTarget = (target: UserInfo) => {
+    if (user.is_super_admin) return true;
+    if (target.is_super_admin) return false;
+    const role = roles.find((r) => r.id === target.role_id);
+    const effective = new Set(role?.permissions ?? []);
+    for (const ov of target.overrides) {
+      if (ov.effect === "grant") effective.add(ov.permission_key);
+      else if (ov.effect === "deny") effective.delete(ov.permission_key);
+    }
+    for (const perm of effective) {
+      if (!hasPermission(user, perm)) return false;
+    }
+    return true;
+  };
 
   const userCols: ColumnDef<UserInfo>[] = [
     {
@@ -379,19 +393,21 @@ export function UsersManagementPanel({ user, onSessionRefresh }: Props) {
                 สิทธิ์เฉพาะคน
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setResetTarget(u);
-                setResetPw("");
-                setResetPwConfirm("");
-              }}
-              title="รีเซ็ตรหัสผ่าน"
-              className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-amber-700" />
-              รีเซ็ตรหัส
-            </button>
+            {u.id !== user.id && (
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(u);
+                  setResetPw("");
+                  setResetPwConfirm("");
+                }}
+                title="รีเซ็ตรหัสผ่าน"
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-amber-700" />
+                รีเซ็ตรหัส
+              </button>
+            )}
             {u.id !== user.id && (
               <button
                 type="button"

@@ -78,6 +78,7 @@ pub fn list_warehouses(state: State<AppState>, active_only: bool) -> AppResult<V
                 "sell.create",
                 "milling.view",
                 "milling.create",
+                "milling.edit",
                 "products.view",
                 "products.manage",
             ],
@@ -281,7 +282,18 @@ pub fn get_warehouse_stock_summary(
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_any_permission(&conn, &session, &["warehouse.view", "milling.view", "milling.create"])?;
+        require_any_permission(
+            &conn,
+            &session,
+            &[
+                "warehouse.view",
+                "warehouse.adjust",
+                "warehouse.transfer",
+                "milling.view",
+                "milling.create",
+                "milling.edit",
+            ],
+        )?;
     }
     query_warehouse_stock_summary(&conn, warehouse_id)
 }

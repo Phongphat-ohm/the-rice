@@ -119,6 +119,7 @@ export function ReportsPage({ user }: { user: SessionUser }) {
   };
 
   const handleExportExcel = async () => {
+    if (!canExport) return;
     setExporting(true);
     try {
       const XLSX = await import("xlsx");
@@ -160,6 +161,7 @@ export function ReportsPage({ user }: { user: SessionUser }) {
   };
 
   const handleExportCsv = async () => {
+    if (!canExport) return;
     setExporting(true);
     try {
       const XLSX = await import("xlsx");

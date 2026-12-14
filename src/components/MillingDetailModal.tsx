@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FileDown, Ban, Edit3, History } from "lucide-react";
-import { api } from "../lib/api";
+import { api, getCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { categoryLabel, formatThaiDateTime, formatWeight } from "../lib/format";
 import { millingStatusLabel } from "../lib/milling";
@@ -20,6 +20,9 @@ interface Props {
 }
 
 export function MillingDetailModal({ batch, settings, user, onClose, onEdit, onVoided }: Props) {
+  const caps = getCapabilities();
+  const canVoid = caps.canWriteMilling && hasPermission(user, "milling.void");
+  const canEdit = caps.canWriteMilling && hasPermission(user, "milling.edit");
   const [printing, setPrinting] = useState(false);
 
   const handlePrintPdf = async () => {
@@ -39,7 +42,7 @@ export function MillingDetailModal({ batch, settings, user, onClose, onEdit, onV
   };
 
   const handleVoid = async () => {
-    if (!batch) return;
+    if (!batch || !canVoid) return;
     const reason = await swal.promptReason(
       `ยกเลิกรอบสี ${batch.batch_no}`,
       "ระบบจะคืนสต็อกข้าวเปลือกและหักคืนผลผลิตที่รับเข้าคลังโดยอัตโนมัติ กรุณาระบุเหตุผล:"
@@ -69,7 +72,7 @@ export function MillingDetailModal({ batch, settings, user, onClose, onEdit, onV
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <div>
-            {batch && hasPermission(user, "milling.void") && batch.status !== "voided" && (
+            {batch && canVoid && batch.status !== "voided" && (
               <button
                 type="button"
                 onClick={() => void handleVoid()}
@@ -81,10 +84,11 @@ export function MillingDetailModal({ batch, settings, user, onClose, onEdit, onV
             )}
           </div>
           <div className="flex items-center gap-2">
-            {batch && hasPermission(user, "milling.edit") && batch.status !== "voided" && (
+            {batch && canEdit && batch.status !== "voided" && (
               <button
                 type="button"
                 onClick={() => {
+                  if (!canEdit) return;
                   onClose();
                   onEdit(batch);
                 }}

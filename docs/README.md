@@ -7,7 +7,7 @@
 | เอกสาร | กลุ่มเป้าหมาย | เนื้อหาหลัก |
 | :--- | :--- | :--- |
 | [คู่มือการใช้งาน (User Guide)](./user-guide.md) | พนักงานชั่ง (`operator`), ผู้ดูแลระบบ (`super_admin`) และผู้ใช้ Web View | การตั้งค่าเริ่มต้น, ชั่งเข้า-ชั่งออก, การเงิน, ระบบสีข้าว, คลังสินค้า, พิมพ์ PDF, รายงาน, โหมด Online Sync, Web View และคีย์ลัด (`Alt+1..0`) |
-| [สถาปัตยกรรมและ API (Desktop IPC & Cloud REST)](./architecture-and-api.md) | นักพัฒนา (Developer) | ภาพรวมสถาปัตยกรรม v2.0.0, สูตรคำนวณ `the-rice-core`, Permission-Based RBAC, 67 Tauri IPC Commands, Cloud REST/SSE API และ Transport Adapter |
+| [สถาปัตยกรรมและ API (Desktop IPC & Cloud REST)](./architecture-and-api.md) | นักพัฒนา (Developer) | ภาพรวมสถาปัตยกรรม v2.0.0, สูตรคำนวณ `the-rice-core`, Permission-Based RBAC 3 ชั้น (UI/Tauri/Cloud), 68 Tauri IPC Commands, Cloud REST/SSE API และ Transport Adapter |
 | [โครงสร้างฐานข้อมูล (Database Schema)](./database-schema.md) | นักพัฒนา / ผู้ดูแลระบบ | ตาราง SQLite (รวม RBAC, Milling และ Sync Metadata/Outbox/Conflicts), Indexes, Station Sequences และ PostgreSQL Migrations (`0001`–`0002`) |
 | [คู่มือติดตั้งและดูแลระบบ (Operations Guide)](./operations-guide.md) | ผู้ดูแลระบบ / DevOps / IT Support | การ Build & ติดตั้ง NSIS, ตำแหน่งไฟล์ Windows AppData (แยก Dev/Prod), Backup/Restore และ Disaster Recovery Runbook |
 | [คู่มือการ Host Server & Web (Hosting Guide)](./hosting-guide.md) | ผู้ดูแลระบบ / DevOps | การ Host API + Web UI บน Docker ด้วย Interactive CLI (`pnpm host`), Managed PaaS (Railway + Cloudflare Pages), การเชื่อมต่อ Desktop และ Troubleshooting |

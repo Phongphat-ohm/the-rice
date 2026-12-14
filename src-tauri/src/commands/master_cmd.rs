@@ -17,7 +17,16 @@ pub fn list_companies(state: State<AppState>, active_only: bool) -> AppResult<Ve
         require_any_permission(
             &conn,
             &session,
-            &["companies.view", "buy.view", "buy.create", "sell.view", "sell.create", "reports.view"],
+            &[
+                "companies.view",
+                "companies.manage",
+                "buy.view",
+                "buy.create",
+                "sell.view",
+                "sell.create",
+                "payments.view",
+                "reports.view",
+            ],
         )?;
     }
     let sql = if active_only {
@@ -147,12 +156,14 @@ pub fn list_products(state: State<AppState>, active_only: bool) -> AppResult<Vec
             &session,
             &[
                 "products.view",
+                "products.manage",
                 "buy.view",
                 "buy.create",
                 "sell.view",
                 "sell.create",
                 "milling.view",
                 "milling.create",
+                "milling.edit",
                 "warehouse.view",
                 "warehouse.adjust",
                 "warehouse.transfer",

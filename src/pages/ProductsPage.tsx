@@ -86,6 +86,7 @@ export function ProductsPage({ user }: { user: SessionUser }) {
   };
 
   const handleSaveProduct = async () => {
+    if (!canManage) return;
     setSaving(true);
     try {
       await api.upsertProduct({

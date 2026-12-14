@@ -95,11 +95,10 @@ pub fn resolve_user_access(conn: &Connection, user_id: i64) -> AppResult<Resolve
     })
 }
 
-pub fn require_permission(
+pub fn require_active_auth(
     conn: &Connection,
     session: &Option<SessionUser>,
-    perm: &str,
-) -> AppResult<SessionUser> {
+) -> AppResult<(SessionUser, ResolvedAccess)> {
     let user = require_auth(session)?;
     let access = resolve_user_access(conn, user.id)?;
     if !access.is_active {
@@ -108,10 +107,7 @@ pub fn require_permission(
     if access.must_change_password {
         return Err(AppError::PasswordChangeRequired);
     }
-    if !access.has_permission(perm) {
-        return Err(AppError::Forbidden(permission_label(perm).to_string()));
-    }
-    Ok(SessionUser {
+    let fresh = SessionUser {
         id: user.id,
         username: user.username,
         full_name: user.full_name,
@@ -121,12 +117,25 @@ pub fn require_permission(
             "operator".to_string()
         },
         role_id: access.role_id,
-        role_code: access.role_code,
-        role_name: access.role_name,
+        role_code: access.role_code.clone(),
+        role_name: access.role_name.clone(),
         is_super_admin: access.is_super_admin,
-        permissions: access.effective_permissions,
-        must_change_password: user.must_change_password,
-    })
+        permissions: access.effective_permissions.clone(),
+        must_change_password: access.must_change_password,
+    };
+    Ok((fresh, access))
+}
+
+pub fn require_permission(
+    conn: &Connection,
+    session: &Option<SessionUser>,
+    perm: &str,
+) -> AppResult<SessionUser> {
+    let (fresh, access) = require_active_auth(conn, session)?;
+    if !access.has_permission(perm) {
+        return Err(AppError::Forbidden(permission_label(perm).to_string()));
+    }
+    Ok(fresh)
 }
 
 pub fn require_any_permission(
@@ -134,14 +143,7 @@ pub fn require_any_permission(
     session: &Option<SessionUser>,
     perms: &[&str],
 ) -> AppResult<SessionUser> {
-    let user = require_auth(session)?;
-    let access = resolve_user_access(conn, user.id)?;
-    if !access.is_active {
-        return Err(AppError::Unauthorized);
-    }
-    if access.must_change_password {
-        return Err(AppError::PasswordChangeRequired);
-    }
+    let (fresh, access) = require_active_auth(conn, session)?;
     if !access.has_any_permission(perms) {
         let primary = perms
             .first()
@@ -149,22 +151,7 @@ pub fn require_any_permission(
             .unwrap_or("สิทธิ์ที่กำหนด");
         return Err(AppError::Forbidden(primary.to_string()));
     }
-    Ok(SessionUser {
-        id: user.id,
-        username: user.username,
-        full_name: user.full_name,
-        role: if access.is_super_admin {
-            "admin".to_string()
-        } else {
-            "operator".to_string()
-        },
-        role_id: access.role_id,
-        role_code: access.role_code,
-        role_name: access.role_name,
-        is_super_admin: access.is_super_admin,
-        permissions: access.effective_permissions,
-        must_change_password: user.must_change_password,
-    })
+    Ok(fresh)
 }
 
 pub fn count_active_super_admins(

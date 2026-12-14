@@ -4,10 +4,9 @@ use tauri::State;
 
 use crate::db::{outbox, with_transaction, write_audit_log};
 use crate::error::{AppError, AppResult};
-use crate::security::auth::require_auth;
 use crate::security::rbac::{
-    all_permission_keys, ensure_not_escalating, require_any_permission, require_permission,
-    resolve_user_access, validate_permission_keys, PermissionDef, PERMISSIONS,
+    all_permission_keys, ensure_not_escalating, require_active_auth, require_any_permission,
+    require_permission, resolve_user_access, validate_permission_keys, PermissionDef, PERMISSIONS,
 };
 use crate::state::AppState;
 
@@ -93,11 +92,15 @@ fn normalize_role_code(raw: &str) -> String {
 
 #[tauri::command]
 pub fn list_permissions(state: State<AppState>) -> AppResult<Vec<PermissionDef>> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| AppError::Internal("DB lock error".into()))?;
     let session = state
         .session
         .lock()
         .map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
+    require_active_auth(&conn, &session)?;
     Ok(PERMISSIONS.to_vec())
 }
 

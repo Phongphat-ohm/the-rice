@@ -33,7 +33,7 @@ pub async fn push(
         return Err(ServerError::BadRequest("กรุณาระบุ device_id".into()));
     }
 
-    let response = process_push_batch(&state.pool, auth.mill_id, device_id, req.events).await?;
+    let response = process_push_batch(&state.pool, &auth, device_id, req.events).await?;
 
     if response.applied_count > 0 {
         state
@@ -49,14 +49,7 @@ pub async fn pull(
     auth: AuthContext,
     Query(q): Query<PullQuery>,
 ) -> ServerResult<Json<PullResponse>> {
-    let response = pull_events(
-        &state.pool,
-        auth.mill_id,
-        q.cursor.max(0),
-        q.limit,
-        auth.device_id.as_deref(),
-    )
-    .await?;
+    let response = pull_events(&state.pool, &auth, q.cursor.max(0), q.limit).await?;
 
     Ok(Json(response))
 }

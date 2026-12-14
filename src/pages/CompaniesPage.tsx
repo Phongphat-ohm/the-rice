@@ -80,6 +80,7 @@ export function CompaniesPage({ user }: { user: SessionUser }) {
   };
 
   const handleSaveCompany = async () => {
+    if (!canManage) return;
     setSaving(true);
     try {
       await api.upsertCompany({

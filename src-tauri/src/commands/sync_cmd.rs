@@ -6,8 +6,7 @@ use uuid::Uuid;
 
 use crate::db::{open_connection, outbox, perform_online_backup, write_audit_log};
 use crate::error::{AppError, AppResult};
-use crate::security::auth::require_auth;
-use crate::security::rbac::{require_any_permission, require_permission};
+use crate::security::rbac::{require_active_auth, require_any_permission, require_permission};
 use crate::state::AppState;
 use crate::sync::client::CloudClient;
 use crate::sync::migration::{
@@ -40,20 +39,33 @@ pub fn get_sync_config(state: State<AppState>) -> AppResult<DeviceConfigDto> {
         .db
         .lock()
         .map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
+    let can_see_sync_details = {
         let session = state
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_auth(&session)?;
-    }
+        let (_, access) = require_active_auth(&conn, &session)?;
+        access.has_permission("settings.general")
+    };
     let cfg = load_device_config(&conn)?;
     Ok(DeviceConfigDto {
         mode: cfg.mode,
-        server_url: cfg.server_url,
-        mill_id: cfg.mill_id,
+        server_url: if can_see_sync_details {
+            cfg.server_url
+        } else {
+            String::new()
+        },
+        mill_id: if can_see_sync_details {
+            cfg.mill_id
+        } else {
+            String::new()
+        },
         station_code: cfg.station_code,
-        device_id: cfg.device_id,
+        device_id: if can_see_sync_details {
+            cfg.device_id
+        } else {
+            String::new()
+        },
         last_pulled_cursor: cfg.last_pulled_cursor,
         has_tokens: cfg
             .refresh_token
@@ -75,7 +87,7 @@ pub fn get_sync_status(state: State<AppState>) -> AppResult<SyncStatusPayload> {
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_auth(&session)?;
+        require_active_auth(&conn, &session)?;
     }
     let prev = state
         .sync_status
@@ -231,7 +243,9 @@ pub fn switch_to_offline_mode(app: AppHandle, state: State<AppState>) -> AppResu
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_permission(&conn, &session, "settings.general")?
+        let admin = require_permission(&conn, &session, "settings.general")?;
+        require_permission(&conn, &session, "settings.backup")?;
+        admin
     };
 
     let now = Local::now().to_rfc3339();
@@ -276,11 +290,15 @@ pub async fn trigger_sync_now(
     state: State<'_, AppState>,
 ) -> AppResult<SyncStatusPayload> {
     {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| AppError::Internal("DB lock error".into()))?;
         let session = state
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_auth(&session)?;
+        require_active_auth(&conn, &session)?;
     }
 
     let db_path = state.paths.db_path.clone();
@@ -905,7 +923,9 @@ pub fn migration_finalize_online(
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_permission(&conn, &session, "settings.general")?
+        let admin = require_permission(&conn, &session, "settings.general")?;
+        require_permission(&conn, &session, "settings.backup")?;
+        admin
     };
 
     let cfg = load_device_config(&conn)?;

@@ -8,7 +8,6 @@ export {
   getCapabilities,
   getWebApiBaseUrl,
   isTauriRuntime,
-  setWebApiBaseUrl,
   useCapabilities,
 } from "./transport/runtime";
 export { getWebAccessToken } from "./transport/httpTransport";

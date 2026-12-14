@@ -12,8 +12,11 @@ use crate::db::{
 };
 use crate::domain::scale::ScaleReading;
 use crate::error::{AppError, AppResult};
-use crate::security::auth::{require_auth, verify_password};
-use crate::security::rbac::{require_any_permission, require_permission, resolve_user_access};
+use crate::security::auth::verify_password;
+use crate::security::rbac::{
+    permission_label, require_active_auth, require_any_permission, require_permission,
+    ResolvedAccess,
+};
 use crate::state::AppState;
 
 pub use the_rice_core::models::{
@@ -40,17 +43,11 @@ pub fn get_public_branding(state: State<AppState>) -> AppResult<PublicBranding> 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppResult<AppSettings> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
+    let can_see_paths = {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        let user = require_auth(&session)?;
-        let access = resolve_user_access(&conn, user.id)?;
-        if !access.is_active {
-            return Err(AppError::Unauthorized);
-        }
-        if access.must_change_password {
-            return Err(AppError::PasswordChangeRequired);
-        }
-    }
+        let (_, access) = require_active_auth(&conn, &session)?;
+        access.has_any_permission(&["settings.general", "settings.backup"])
+    };
     let mut stmt = conn.prepare("SELECT key, value FROM app_settings")?;
     let map: HashMap<String, String> = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -90,8 +87,16 @@ pub fn get_settings(state: State<AppState>) -> AppResult<AppSettings> {
             .get("allow_manual_signer_edit")
             .map(|v| v == "true")
             .unwrap_or(false),
-        data_dir: state.paths.data_dir.to_string_lossy().to_string(),
-        backups_dir: state.paths.backups_dir.to_string_lossy().to_string(),
+        data_dir: if can_see_paths {
+            state.paths.data_dir.to_string_lossy().to_string()
+        } else {
+            String::new()
+        },
+        backups_dir: if can_see_paths {
+            state.paths.backups_dir.to_string_lossy().to_string()
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -316,11 +321,48 @@ pub fn restore_backup(state: State<AppState>, backup_path: String) -> AppResult<
 
 #[tauri::command]
 pub fn read_scale_status(state: State<AppState>) -> AppResult<ScaleReading> {
-    let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-    require_auth(&session)?;
+    {
+        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_any_permission(
+            &conn,
+            &session,
+            &["buy.view", "buy.create", "sell.view", "sell.create"],
+        )?;
+    }
     let mut reading = state.scale.read_weight();
     reading.source = state.scale.provider_name().to_string();
     Ok(reading)
+}
+
+pub(crate) fn authorize_export_extension(ext: &str, access: &ResolvedAccess) -> AppResult<()> {
+    match ext {
+        "pdf" => {
+            if !access.has_any_permission(&[
+                "dashboard.view",
+                "buy.view",
+                "sell.view",
+                "payments.view",
+                "milling.view",
+                "reports.view",
+                "reports.export",
+            ]) {
+                return Err(AppError::Forbidden(permission_label("buy.view").to_string()));
+            }
+            Ok(())
+        }
+        "xlsx" | "csv" => {
+            if !access.has_permission("reports.export") {
+                return Err(AppError::Forbidden(
+                    permission_label("reports.export").to_string(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(AppError::Validation(
+            "อนุญาตเฉพาะไฟล์ .pdf, .xlsx หรือ .csv เท่านั้น".into(),
+        )),
+    }
 }
 
 #[tauri::command]
@@ -329,28 +371,24 @@ pub fn save_export_file(
     filename: String,
     bytes: Vec<u8>,
 ) -> AppResult<String> {
-    {
-        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_any_permission(
-            &conn,
-            &session,
-            &[
-                "dashboard.view",
-                "buy.view",
-                "sell.view",
-                "payments.view",
-                "milling.view",
-                "reports.export",
-            ],
-        )?;
-    }
-
     // Sanitize filename to prevent path traversal
     let safe_name = std::path::Path::new(&filename)
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| AppError::Validation("ชื่อไฟล์ไม่ถูกต้อง".into()))?;
+
+    let ext = std::path::Path::new(safe_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+
+    {
+        let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        let (_, access) = require_active_auth(&conn, &session)?;
+        authorize_export_extension(&ext, &access)?;
+    }
 
     let dest = state.paths.exports_dir.join(safe_name);
     fs::write(&dest, bytes)?;
@@ -387,20 +425,20 @@ pub(crate) fn validate_export_open_path(exports_dir: &Path, raw_path: &str) -> A
 
 #[tauri::command]
 pub fn open_file_in_os(state: State<AppState>, path: String) -> AppResult<()> {
-    {
+    let access = {
         let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        let user = require_auth(&session)?;
-        let access = resolve_user_access(&conn, user.id)?;
-        if !access.is_active {
-            return Err(AppError::Unauthorized);
-        }
-        if access.must_change_password {
-            return Err(AppError::PasswordChangeRequired);
-        }
-    }
+        let (_, access) = require_active_auth(&conn, &session)?;
+        access
+    };
 
     let canonical_target = validate_export_open_path(&state.paths.exports_dir, &path)?;
+    let ext = canonical_target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    authorize_export_extension(&ext, &access)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -666,5 +704,52 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_authorize_export_extension_enforces_whitelist_and_split_permissions() {
+        let make_access = |perms: &[&str]| ResolvedAccess {
+            is_active: true,
+            must_change_password: false,
+            role_id: 2,
+            role_code: "viewer".into(),
+            role_name: "ผู้ดูอย่างเดียว".into(),
+            is_super_admin: false,
+            effective_permissions: perms.iter().map(|s| s.to_string()).collect(),
+        };
+
+        let zero_perms = make_access(&[]);
+        assert!(matches!(
+            authorize_export_extension("pdf", &zero_perms),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            authorize_export_extension("xlsx", &zero_perms),
+            Err(AppError::Forbidden(_))
+        ));
+
+        let buy_view_only = make_access(&["buy.view"]);
+        assert!(authorize_export_extension("pdf", &buy_view_only).is_ok());
+        assert!(matches!(
+            authorize_export_extension("xlsx", &buy_view_only),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            authorize_export_extension("csv", &buy_view_only),
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            authorize_export_extension("exe", &buy_view_only),
+            Err(AppError::Validation(_))
+        ));
+
+        let exporter = make_access(&["reports.export"]);
+        assert!(authorize_export_extension("pdf", &exporter).is_ok());
+        assert!(authorize_export_extension("xlsx", &exporter).is_ok());
+        assert!(authorize_export_extension("csv", &exporter).is_ok());
+        assert!(matches!(
+            authorize_export_extension("db", &exporter),
+            Err(AppError::Validation(_))
+        ));
     }
 }

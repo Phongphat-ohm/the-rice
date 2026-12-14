@@ -5,6 +5,7 @@ interface Props {
   status: SyncStatus;
   syncingNow: boolean;
   canManageSync: boolean;
+  canViewConflicts: boolean;
   onSyncNow: () => void;
   onOpenSyncSettings: (section: "sync" | "conflicts") => void;
 }
@@ -27,6 +28,7 @@ export function SyncStatusBar({
   status,
   syncingNow,
   canManageSync,
+  canViewConflicts,
   onSyncNow,
   onOpenSyncSettings,
 }: Props) {
@@ -107,10 +109,10 @@ export function SyncStatusBar({
         {status.conflict_count > 0 && (
           <button
             type="button"
-            onClick={() => canManageSync && onOpenSyncSettings("conflicts")}
-            disabled={!canManageSync}
+            onClick={() => canViewConflicts && onOpenSyncSettings("conflicts")}
+            disabled={!canViewConflicts}
             className={`flex items-center gap-1 rounded bg-red-100 border border-red-300 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-red-800 transition ${
-              canManageSync
+              canViewConflicts
                 ? "cursor-pointer hover:bg-red-200 focus-visible:outline-2 focus-visible:outline-red-600"
                 : "cursor-default"
             }`}

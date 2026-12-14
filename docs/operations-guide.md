@@ -106,7 +106,7 @@ pnpm tauri build
 
 ## 5. การตรวจสอบปัญหาและ Logs
 
-- **ในแอป (เฉพาะ Admin)**: ดูได้จากเมนู **ตั้งค่า & ความปลอดภัย → บันทึกการใช้งาน (Audit Logs)** และ **บันทึกข้อผิดพลาด (Error Logs)**
+- **ในแอป (ตามสิทธิ์ RBAC)**: ดูได้จากเมนู **ตั้งค่า & ความปลอดภัย → บันทึกการใช้งาน (Audit Logs)** (`settings.audit`) และ **บันทึกข้อผิดพลาด (Error Logs)** (`settings.errors`)
 - **บนดิสก์ (กรณีเปิดแอปไม่ได้หรือ DB ล็อก)**: ตรวจสอบไฟล์ `%LOCALAPPDATA%\com.therice.app\logs\error.log` ซึ่งบันทึกรูปแบบ:
   ```text
   [TIMESTAMP] [user=<username>] [op=<OPERATION>] <error_message> | ctx=<context>
@@ -186,7 +186,7 @@ pnpm api:dev
 2. กำหนดค่า Build:
    - **Build command**: `pnpm build:web`
    - **Build output directory**: `dist-web`
-   - **Environment variable**: `VITE_API_BASE_URL=https://<api-domain>`
+   - **Environment variable**: `VITE_API_BASE_URL=https://<api-domain>` *(ล็อกเป็น URL เซิร์ฟเวอร์เดียวตอน build ไม่อนุญาตให้ผู้ใช้แก้ URL ปลายทางจากหน้าล็อกอิน)*
 3. ไฟล์ `public/_headers` (Security Headers + Strict CSP รองรับ `pdfmake` `blob:`/`data:`) และ `public/_redirects` (SPA fallback) จะถูกคัดลอกเข้า `dist-web/` อัตโนมัติ
 4. ตรวจสอบว่าโดเมน Web View ถูกเพิ่มใน `CORS_ORIGINS` ของ `the-rice-server` แล้ว
 5. ทดสอบเปิดผ่าน HTTPS, ล็อกอิน, ดู Dashboard/Reports, Export Excel/CSV และพรีวิวใบเสร็จ PDF ภาษาไทยโดยไม่มี CORS หรือ CSP error

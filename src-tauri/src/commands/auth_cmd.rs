@@ -188,11 +188,15 @@ pub fn change_password(state: State<AppState>, req: ChangePasswordRequest) -> Ap
         .lock()
         .map_err(|_| AppError::Internal("DB lock error".into()))?;
     with_transaction(&mut conn, &state.paths.logs_dir, "CHANGE_PASSWORD", &user.username, |tx| {
-        let current_hash: String = tx.query_row(
-            "SELECT password_hash FROM users WHERE id = ?1",
+        let (current_hash, is_active): (String, i64) = tx.query_row(
+            "SELECT password_hash, is_active FROM users WHERE id = ?1",
             params![user.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+
+        if is_active == 0 {
+            return Err(AppError::Unauthorized);
+        }
 
         if !verify_password(&req.current_password, &current_hash) {
             return Err(AppError::Validation("รหัสผ่านเดิมไม่ถูกต้อง".into()));
@@ -367,6 +371,8 @@ pub fn update_user(state: State<AppState>, req: UpdateUserRequest) -> AppResult<
                 "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่แก้ไขหรือมอบบทบาทผู้ดูแลระบบสูงสุดได้".into(),
             ));
         }
+        let target_before_access = resolve_user_access(&conn, req.id)?;
+        ensure_not_escalating(&actor_access, &target_before_access.effective_permissions)?;
         ensure_not_escalating(&actor_access, &new_role_perms)?;
         let granted_overrides: Vec<String> = req
             .overrides
@@ -456,10 +462,14 @@ pub fn update_user_status(state: State<AppState>, user_id: i64, is_active: bool)
 
     let target = load_user_info(&conn, user_id)?;
     let actor_access = resolve_user_access(&conn, actor.id)?;
-    if !actor_access.is_super_admin && target.is_super_admin {
-        return Err(AppError::Forbidden(
-            "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เปลี่ยนสถานะบัญชีผู้ดูแลระบบสูงสุดได้".into(),
-        ));
+    if !actor_access.is_super_admin {
+        if target.is_super_admin {
+            return Err(AppError::Forbidden(
+                "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เปลี่ยนสถานะบัญชีผู้ดูแลระบบสูงสุดได้".into(),
+            ));
+        }
+        let target_access = resolve_user_access(&conn, user_id)?;
+        ensure_not_escalating(&actor_access, &target_access.effective_permissions)?;
     }
 
     if target.is_super_admin && !is_active {
@@ -509,10 +519,14 @@ pub fn reset_user_password(state: State<AppState>, user_id: i64, new_password: S
 
     let target = load_user_info(&conn, user_id)?;
     let actor_access = resolve_user_access(&conn, actor.id)?;
-    if !actor_access.is_super_admin && target.is_super_admin {
-        return Err(AppError::Forbidden(
-            "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่รีเซ็ตรหัสผ่านผู้ดูแลระบบสูงสุดได้".into(),
-        ));
+    if !actor_access.is_super_admin {
+        if target.is_super_admin {
+            return Err(AppError::Forbidden(
+                "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่รีเซ็ตรหัสผ่านผู้ดูแลระบบสูงสุดได้".into(),
+            ));
+        }
+        let target_access = resolve_user_access(&conn, user_id)?;
+        ensure_not_escalating(&actor_access, &target_access.effective_permissions)?;
     }
 
     let hash = hash_password(&new_password)?;

@@ -69,6 +69,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         e.preventDefault();
         setShowWeighIn(true);
       } else if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
+        if (!canCreate) return;
         e.preventDefault();
         queueInputRef.current?.focus();
         queueInputRef.current?.select();
@@ -106,6 +107,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
   }, [transactionType]);
 
   const handleLookupQueue = async () => {
+    if (!canCreate) return;
     const code = queueInput.trim();
     if (!code) return;
     setSearchingQueue(true);
@@ -122,6 +124,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
   };
 
   const handleVoid = async (t: WeighTicket) => {
+    if (!canVoid) return;
     const isPaid = t.payment_status === "paid";
     if (isPaid) {
       const confirmed = await swal.confirm({
@@ -407,32 +410,34 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         </div>
       </div>
 
-      <div className="rounded-2xl border border-amber-200/90 bg-white p-3.5 shadow-xs flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
-          <ScanLine className="h-4 w-4 text-amber-700" />
-          เรียกรถชั่งออกด้วยรหัสบัตรคิว:
+      {canCreate && (
+        <div className="rounded-2xl border border-amber-200/90 bg-white p-3.5 shadow-xs flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+            <ScanLine className="h-4 w-4 text-amber-700" />
+            เรียกรถชั่งออกด้วยรหัสบัตรคิว:
+          </div>
+          <div className="flex flex-1 min-w-[240px] max-w-md items-center gap-2">
+            <input
+              ref={queueInputRef}
+              type="text"
+              value={queueInput}
+              onChange={(e) => setQueueInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void handleLookupQueue()}
+              placeholder="สแกน QR หรือพิมพ์รหัส เช่น Q001, 1, หรือทะเบียนรถ แล้วกด Enter (F3)"
+              className="w-full rounded-xl border border-stone-300 bg-stone-50/70 px-3.5 py-1.5 text-sm font-mono-num focus:border-amber-600 focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={searchingQueue || !queueInput.trim()}
+              onClick={() => void handleLookupQueue()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              {searchingQueue ? <Spinner className="h-3.5 w-3.5" /> : <Truck className="h-3.5 w-3.5" />}
+              ดึงข้อมูลชั่งออก
+            </button>
+          </div>
         </div>
-        <div className="flex flex-1 min-w-[240px] max-w-md items-center gap-2">
-          <input
-            ref={queueInputRef}
-            type="text"
-            value={queueInput}
-            onChange={(e) => setQueueInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void handleLookupQueue()}
-            placeholder="สแกน QR หรือพิมพ์รหัส เช่น Q001, 1, หรือทะเบียนรถ แล้วกด Enter (F3)"
-            className="w-full rounded-xl border border-stone-300 bg-stone-50/70 px-3.5 py-1.5 text-sm font-mono-num focus:border-amber-600 focus:bg-white focus:outline-none"
-          />
-          <button
-            type="button"
-            disabled={searchingQueue || !queueInput.trim()}
-            onClick={() => void handleLookupQueue()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            {searchingQueue ? <Spinner className="h-3.5 w-3.5" /> : <Truck className="h-3.5 w-3.5" />}
-            ดึงข้อมูลชั่งออก
-          </button>
-        </div>
-      </div>
+      )}
 
       <div className="inline-flex rounded-xl bg-stone-200/80 p-1">
         <button
@@ -523,7 +528,7 @@ export function TradePage({ transactionType, user, settings, onOpenPdf }: Props)
         />
       )}
 
-      {weighOutTicket && (
+      {canCreate && weighOutTicket && (
         <WeighOutModal
           ticket={weighOutTicket}
           settings={settings}

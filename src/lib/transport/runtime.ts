@@ -109,28 +109,22 @@ export function useCapabilities(): RuntimeCapabilities {
   return useSyncExternalStore(subscribeCapabilities, getCapabilities, getCapabilities);
 }
 
-const WEB_API_URL_STORAGE_KEY = "therice_web_api_url";
+const LEGACY_WEB_API_URL_STORAGE_KEY = "therice_web_api_url";
 
-export function getWebApiBaseUrl(): string {
-  if (typeof window !== "undefined") {
-    const saved = window.localStorage.getItem(WEB_API_URL_STORAGE_KEY);
-    if (saved && saved.trim()) {
-      return saved.trim().replace(/\/+$/, "");
-    }
+// Purge any previously stored custom server URL so Web View only connects to the single locked endpoint
+if (typeof window !== "undefined") {
+  try {
+    window.localStorage.removeItem(LEGACY_WEB_API_URL_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
   }
-  const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (typeof envUrl === "string" && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, "");
-  }
-  return "";
 }
 
-export function setWebApiBaseUrl(url: string): void {
-  if (typeof window === "undefined") return;
-  const trimmed = url.trim().replace(/\/+$/, "");
-  if (!trimmed) {
-    window.localStorage.removeItem(WEB_API_URL_STORAGE_KEY);
-  } else {
-    window.localStorage.setItem(WEB_API_URL_STORAGE_KEY, trimmed);
-  }
+const LOCKED_WEB_API_BASE_URL: string =
+  typeof import.meta.env.VITE_API_BASE_URL === "string"
+    ? import.meta.env.VITE_API_BASE_URL.trim().replace(/\/+$/, "")
+    : "";
+
+export function getWebApiBaseUrl(): string {
+  return LOCKED_WEB_API_BASE_URL;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Shield, Users } from "lucide-react";
-import { api } from "../lib/api";
+import { api, getCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import type { SessionUser } from "../types/models";
 import { UsersManagementPanel } from "../components/settings/UsersManagementPanel";
@@ -12,8 +12,9 @@ interface Props {
 }
 
 export function AccessControlPage({ user, onUserUpdated }: Props) {
-  const canUsers = hasPermission(user, "settings.users");
-  const canRoles = hasPermission(user, "settings.roles");
+  const caps = getCapabilities();
+  const canUsers = caps.canManageUsers && hasPermission(user, "settings.users");
+  const canRoles = caps.canManageUsers && hasPermission(user, "settings.roles");
   const [subTab, setSubTab] = useState<"users" | "roles">(canUsers ? "users" : "roles");
 
   useEffect(() => {

@@ -164,7 +164,7 @@ export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
   };
 
   const handleConfirmPayment = async () => {
-    if (!payingTicket) return;
+    if (!canPay || !payingTicket) return;
     setSubmitting(true);
     try {
       const updated = await api.markTicketPaid({
@@ -406,7 +406,7 @@ export function PaymentsPage({ user, refreshSignal = 0, onOpenPdf }: Props) {
       <div className="rounded-2xl border-2 border-amber-300/80 bg-white p-4 shadow-xs flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
           <ScanLine className="h-5 w-5 text-amber-700" />
-          กรอกรหัสบิลเพื่อจ่าย / รับเงิน:
+          {canPay ? "กรอกรหัสบิลเพื่อจ่าย / รับเงิน:" : "ค้นหาบิลด้วยรหัสเพื่อดูใบเสร็จ:"}
         </div>
         <div className="flex flex-1 min-w-[260px] max-w-lg items-center gap-2">
           <input

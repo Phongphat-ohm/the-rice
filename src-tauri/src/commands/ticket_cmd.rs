@@ -19,7 +19,9 @@ use crate::domain::calculator::{
 };
 use crate::error::{AppError, AppResult};
 use crate::security::auth::SessionUser;
-use crate::security::rbac::{require_any_permission, require_permission};
+use crate::security::rbac::{
+    permission_label, require_active_auth, require_any_permission, require_permission,
+};
 use crate::state::AppState;
 
 pub use the_rice_core::models::{
@@ -267,6 +269,11 @@ pub fn complete_ticket(
 
         let id = if let Some(existing_id) = req.ticket_id {
             let before = load_ticket_by_id(tx, existing_id)?;
+            if before.transaction_type != req.transaction_type {
+                return Err(AppError::Forbidden(
+                    "ประเภทบิลไม่ตรงกับรายการรอชั่งที่เลือก".into(),
+                ));
+            }
             let current_status = TicketStatus::from_str(&before.status)?;
             validate_ticket_transition(current_status, TicketStatus::Completed)?;
 
@@ -450,15 +457,37 @@ pub fn list_pending_tickets(
     transaction_type: Option<String>,
 ) -> AppResult<Vec<WeighTicket>> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
+    let scoped_tt = {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
         match transaction_type.as_deref() {
-            Some("buy") => require_any_permission(&conn, &session, &["buy.view", "dashboard.view"])?,
-            Some("sell") => require_any_permission(&conn, &session, &["sell.view", "dashboard.view"])?,
-            _ => require_any_permission(&conn, &session, &["dashboard.view", "buy.view", "sell.view"])?,
-        };
-    }
-    let list = if let Some(tt) = transaction_type.filter(|s| s == "buy" || s == "sell") {
+            Some("buy") => {
+                require_any_permission(&conn, &session, &["buy.view", "buy.create", "dashboard.view"])?;
+                Some("buy".to_string())
+            }
+            Some("sell") => {
+                require_any_permission(&conn, &session, &["sell.view", "sell.create", "dashboard.view"])?;
+                Some("sell".to_string())
+            }
+            _ => {
+                let actor = require_any_permission(
+                    &conn,
+                    &session,
+                    &["dashboard.view", "buy.view", "sell.view", "buy.create", "sell.create"],
+                )?;
+                let has = |k: &str| actor.is_super_admin || actor.permissions.iter().any(|p| p == k);
+                let can_buy = has("buy.view") || has("buy.create");
+                let can_sell = has("sell.view") || has("sell.create");
+                if has("dashboard.view") || (can_buy && can_sell) {
+                    None
+                } else if can_buy {
+                    Some("buy".to_string())
+                } else {
+                    Some("sell".to_string())
+                }
+            }
+        }
+    };
+    let list = if let Some(tt) = scoped_tt {
         let sql = format!(
             "{TICKET_SELECT} WHERE t.status = 'pending_out' AND t.transaction_type = ?1 ORDER BY t.created_at DESC"
         );
@@ -546,27 +575,45 @@ pub(crate) fn query_tickets(conn: &Connection, filter: &TicketFilter) -> AppResu
 }
 
 #[tauri::command]
-pub fn list_tickets(state: State<AppState>, filter: TicketFilter) -> AppResult<Vec<WeighTicket>> {
+pub fn list_tickets(state: State<AppState>, mut filter: TicketFilter) -> AppResult<Vec<WeighTicket>> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
     {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
         match filter.transaction_type.as_deref() {
-            Some("buy") => require_any_permission(
-                &conn,
-                &session,
-                &["buy.view", "payments.view", "reports.view", "dashboard.view"],
-            )?,
-            Some("sell") => require_any_permission(
-                &conn,
-                &session,
-                &["sell.view", "payments.view", "reports.view", "dashboard.view"],
-            )?,
-            _ => require_any_permission(
-                &conn,
-                &session,
-                &["dashboard.view", "payments.view", "reports.view", "buy.view", "sell.view"],
-            )?,
-        };
+            Some("buy") => {
+                require_any_permission(
+                    &conn,
+                    &session,
+                    &["buy.view", "payments.view", "reports.view", "dashboard.view"],
+                )?;
+            }
+            Some("sell") => {
+                require_any_permission(
+                    &conn,
+                    &session,
+                    &["sell.view", "payments.view", "reports.view", "dashboard.view"],
+                )?;
+            }
+            _ => {
+                let actor = require_any_permission(
+                    &conn,
+                    &session,
+                    &["dashboard.view", "payments.view", "reports.view", "buy.view", "sell.view"],
+                )?;
+                let has = |k: &str| actor.is_super_admin || actor.permissions.iter().any(|p| p == k);
+                let cross_type = has("dashboard.view")
+                    || has("payments.view")
+                    || has("reports.view")
+                    || (has("buy.view") && has("sell.view"));
+                if !cross_type {
+                    if has("buy.view") {
+                        filter.transaction_type = Some("buy".to_string());
+                    } else {
+                        filter.transaction_type = Some("sell".to_string());
+                    }
+                }
+            }
+        }
     }
     query_tickets(&conn, &filter)
 }
@@ -574,15 +621,28 @@ pub fn list_tickets(state: State<AppState>, filter: TicketFilter) -> AppResult<V
 #[tauri::command]
 pub fn get_ticket(state: State<AppState>, ticket_id: i64) -> AppResult<WeighTicket> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    let ticket = load_ticket_by_id(&conn, ticket_id)?;
-    {
+    let access = {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        let primary = if ticket.transaction_type == "buy" {
-            "buy.view"
-        } else {
-            "sell.view"
-        };
-        require_any_permission(&conn, &session, &[primary, "payments.view", "dashboard.view", "reports.view"])?;
+        let (_, access) = require_active_auth(&conn, &session)?;
+        access
+    };
+    if !access.has_any_permission(&[
+        "buy.view",
+        "sell.view",
+        "payments.view",
+        "dashboard.view",
+        "reports.view",
+    ]) {
+        return Err(AppError::Forbidden(permission_label("buy.view").to_string()));
+    }
+    let ticket = load_ticket_by_id(&conn, ticket_id)?;
+    let primary = if ticket.transaction_type == "buy" {
+        "buy.view"
+    } else {
+        "sell.view"
+    };
+    if !access.has_any_permission(&[primary, "payments.view", "dashboard.view", "reports.view"]) {
+        return Err(AppError::Forbidden(permission_label(primary).to_string()));
     }
     Ok(ticket)
 }
@@ -594,16 +654,38 @@ pub fn find_pending_by_code(
     transaction_type: Option<String>,
 ) -> AppResult<WeighTicket> {
     let conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
+    let scoped_tt = {
         let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
         match transaction_type.as_deref() {
-            Some("buy") => require_any_permission(&conn, &session, &["buy.view", "buy.create"])?,
-            Some("sell") => require_any_permission(&conn, &session, &["sell.view", "sell.create"])?,
-            _ => require_any_permission(&conn, &session, &["buy.view", "sell.view", "buy.create", "sell.create"])?,
-        };
-    }
+            Some("buy") => {
+                require_any_permission(&conn, &session, &["buy.view", "buy.create"])?;
+                Some("buy".to_string())
+            }
+            Some("sell") => {
+                require_any_permission(&conn, &session, &["sell.view", "sell.create"])?;
+                Some("sell".to_string())
+            }
+            _ => {
+                let actor = require_any_permission(
+                    &conn,
+                    &session,
+                    &["buy.view", "sell.view", "buy.create", "sell.create"],
+                )?;
+                let has = |k: &str| actor.is_super_admin || actor.permissions.iter().any(|p| p == k);
+                let can_buy = has("buy.view") || has("buy.create");
+                let can_sell = has("sell.view") || has("sell.create");
+                if can_buy && can_sell {
+                    None
+                } else if can_buy {
+                    Some("buy".to_string())
+                } else {
+                    Some("sell".to_string())
+                }
+            }
+        }
+    };
 
-    query_pending_by_code(&conn, &code, transaction_type)
+    query_pending_by_code(&conn, &code, scoped_tt)
 }
 
 /// Looks up a `pending_out` ticket by queue code (`1`, `Q001`, `S1-Q001`),
@@ -651,13 +733,21 @@ pub fn find_completed_by_code(state: State<AppState>, code: String) -> AppResult
         .db
         .lock()
         .map_err(|_| AppError::Internal("DB lock error".into()))?;
-    {
+    let scoped_tt = {
         let session = state
             .session
             .lock()
             .map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_any_permission(&conn, &session, &["payments.view", "buy.view", "sell.view"])?;
-    }
+        let actor = require_any_permission(&conn, &session, &["payments.view", "buy.view", "sell.view"])?;
+        let has = |k: &str| actor.is_super_admin || actor.permissions.iter().any(|p| p == k);
+        if has("payments.view") || (has("buy.view") && has("sell.view")) {
+            None
+        } else if has("buy.view") {
+            Some("buy".to_string())
+        } else {
+            Some("sell".to_string())
+        }
+    };
 
     let raw = code.trim();
     if raw.is_empty() {
@@ -668,14 +758,24 @@ pub fn find_completed_by_code(state: State<AppState>, code: String) -> AppResult
     let normalized_q = normalize_queue_code_query(raw);
 
     let raw_upper = raw.to_uppercase();
-    let sql = format!(
-        "{TICKET_SELECT} WHERE t.status = 'completed'
-         AND (UPPER(t.ticket_no) = ?1 OR UPPER(t.queue_code) = ?2 OR UPPER(t.queue_code) LIKE '%-' || ?2
-              OR UPPER(t.queue_code) = ?1 OR UPPER(t.license_plate) = ?1)
-         ORDER BY CASE WHEN UPPER(t.queue_code) = ?1 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
-    );
-    conn.query_row(&sql, params![raw_upper, normalized_q], map_ticket)
-        .map_err(|_| AppError::NotFound(format!("ไม่พบบิลที่ชั่งสำเร็จสำหรับรหัส \"{raw}\"")))
+    let res = if let Some(tt) = scoped_tt {
+        let sql = format!(
+            "{TICKET_SELECT} WHERE t.status = 'completed' AND t.transaction_type = ?3
+             AND (UPPER(t.ticket_no) = ?1 OR UPPER(t.queue_code) = ?2 OR UPPER(t.queue_code) LIKE '%-' || ?2
+                  OR UPPER(t.queue_code) = ?1 OR UPPER(t.license_plate) = ?1)
+             ORDER BY CASE WHEN UPPER(t.queue_code) = ?1 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
+        );
+        conn.query_row(&sql, params![raw_upper, normalized_q, tt], map_ticket)
+    } else {
+        let sql = format!(
+            "{TICKET_SELECT} WHERE t.status = 'completed'
+             AND (UPPER(t.ticket_no) = ?1 OR UPPER(t.queue_code) = ?2 OR UPPER(t.queue_code) LIKE '%-' || ?2
+                  OR UPPER(t.queue_code) = ?1 OR UPPER(t.license_plate) = ?1)
+             ORDER BY CASE WHEN UPPER(t.queue_code) = ?1 THEN 0 ELSE 1 END, t.created_at DESC LIMIT 1"
+        );
+        conn.query_row(&sql, params![raw_upper, normalized_q], map_ticket)
+    };
+    res.map_err(|_| AppError::NotFound(format!("ไม่พบบิลที่ชั่งสำเร็จสำหรับรหัส \"{raw}\"")))
 }
 
 #[tauri::command]
@@ -829,16 +929,22 @@ pub fn void_ticket(
     }
 
     let mut conn = state.db.lock().map_err(|_| AppError::Internal("DB lock error".into()))?;
+    let (admin, access) = {
+        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
+        require_active_auth(&conn, &session)?
+    };
+    if !access.has_any_permission(&["buy.void", "sell.void"]) {
+        return Err(AppError::Forbidden(permission_label("buy.void").to_string()));
+    }
     let existing = load_ticket_by_id(&conn, ticket_id)?;
     let perm = if existing.transaction_type == "buy" {
         "buy.void"
     } else {
         "sell.void"
     };
-    let admin = {
-        let session = state.session.lock().map_err(|_| AppError::Internal("Session lock error".into()))?;
-        require_permission(&conn, &session, perm)?
-    };
+    if !access.has_permission(perm) {
+        return Err(AppError::Forbidden(permission_label(perm).to_string()));
+    }
 
     let confirmed = confirm_paid_void.unwrap_or(false);
     let ticket = with_transaction(&mut conn, &state.paths.logs_dir, "VOID_TICKET", &admin.username, |tx| {

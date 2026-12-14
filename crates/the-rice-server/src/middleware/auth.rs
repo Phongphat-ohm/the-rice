@@ -59,6 +59,15 @@ impl AuthContext {
         }
     }
 
+    pub fn ensure_web_write_allowed(&self, web_write_enabled: bool) -> ServerResult<()> {
+        if !web_write_enabled && self.device_id.is_none() {
+            return Err(ServerError::Forbidden(
+                "ระบบ Web View อยู่ในโหมดดูอย่างเดียว (Read-Only Mode)".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn require_any_permission(&self, perms: &[&str]) -> ServerResult<()> {
         if self.has_any_permission(perms) {
             Ok(())
@@ -101,7 +110,10 @@ pub async fn resolve_auth_from_claims(pool: &PgPool, claims: Claims) -> ServerRe
                 u.is_active, u.must_change_password,
                 COALESCE(r.code, CASE WHEN u.role = 'admin' THEN 'super_admin' ELSE 'operator' END) AS role_code,
                 COALESCE(r.name, CASE WHEN u.role = 'admin' THEN 'ผู้ดูแลระบบสูงสุด' ELSE 'พนักงานชั่ง' END) AS role_name,
-                COALESCE(r.is_super_admin, (u.role = 'admin')) AS is_super_admin
+                CASE
+                    WHEN u.role_id IS NULL THEN (u.role = 'admin')
+                    ELSE COALESCE(r.is_super_admin, FALSE)
+                END AS is_super_admin
          FROM users u
          LEFT JOIN roles r ON r.id = u.role_id AND r.deleted_at IS NULL
          WHERE u.id = $1 AND u.mill_id = $2 AND u.deleted_at IS NULL",

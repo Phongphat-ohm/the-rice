@@ -84,7 +84,11 @@ export function RolesManagementPanel({ user, onSessionRefresh }: Props) {
     setCode("");
     setName("");
     setDescription("");
-    setSelectedPerms(new Set(["dashboard.view"]));
+    setSelectedPerms(
+      user.is_super_admin || hasPermission(user, "dashboard.view")
+        ? new Set(["dashboard.view"])
+        : new Set()
+    );
   };
 
   const selectedRole = useMemo(
@@ -149,6 +153,7 @@ export function RolesManagementPanel({ user, onSessionRefresh }: Props) {
   };
 
   const handleSave = async () => {
+    if (!isActorAllowedToEditRole) return;
     if (!name.trim()) {
       void swal.toastError("กรุณากรอกชื่อบทบาท");
       return;
@@ -189,7 +194,7 @@ export function RolesManagementPanel({ user, onSessionRefresh }: Props) {
   };
 
   const handleDelete = async () => {
-    if (!selectedRole || selectedRole.is_system || selectedRole.is_super_admin) return;
+    if (!isActorAllowedToEditRole || !selectedRole || selectedRole.is_system || selectedRole.is_super_admin) return;
     if (selectedRole.user_count > 0) {
       void swal.alertError(
         "ไม่สามารถลบบทบาทนี้ได้",

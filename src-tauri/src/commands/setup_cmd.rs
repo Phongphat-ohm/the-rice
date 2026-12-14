@@ -296,16 +296,10 @@ pub async fn complete_online_initial_setup(
         )
         .await?;
 
-    let is_authorized = token_res.user.is_super_admin
-        || token_res.user.role == "admin"
-        || token_res
-            .user
-            .permissions
-            .iter()
-            .any(|p| p == "settings.general");
+    let is_authorized = token_res.user.is_super_admin || token_res.user.role == "admin";
     if !is_authorized {
         return Err(AppError::Forbidden(
-            "บัญชีนี้ไม่มีสิทธิ์ตั้งค่าระบบเริ่มต้น (ต้องใช้บัญชีผู้ดูแลระบบ)".into(),
+            "บัญชีนี้ไม่มีสิทธิ์ตั้งค่าระบบเริ่มต้น (ต้องใช้บัญชีผู้ดูแลระบบสูงสุด)".into(),
         ));
     }
 

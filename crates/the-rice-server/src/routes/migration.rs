@@ -94,7 +94,11 @@ pub async fn import_chunk(
     auth: AuthContext,
     Json(req): Json<MigrationImportRequest>,
 ) -> ServerResult<Json<MigrationImportResponse>> {
-    auth.require_permission("settings.general")?;
+    if !auth.is_super_admin {
+        return Err(ServerError::Forbidden(
+            "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่สามารถนำเข้าข้อมูลย้ายระบบ (Migration) ได้".into(),
+        ));
+    }
 
     if !ALLOWED_MIGRATION_TABLES.contains(&req.entity_table.as_str()) {
         return Err(ServerError::BadRequest(format!(
@@ -129,7 +133,7 @@ pub async fn import_chunk(
         })
         .collect();
 
-    let batch_res = process_push_batch(&state.pool, auth.mill_id, device_id, push_events).await?;
+    let batch_res = process_push_batch(&state.pool, &auth, device_id, push_events).await?;
 
     let mut applied = 0usize;
     let mut skipped = 0usize;
@@ -175,7 +179,10 @@ pub async fn get_parity(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> ServerResult<Json<MigrationParitySnapshot>> {
-    auth.require_permission("settings.general")?;
+    if !auth.is_super_admin {
+        auth.require_permission("settings.general")?;
+        auth.require_permission("settings.backup")?;
+    }
 
     let mill_id = auth.mill_id;
     let counts = MigrationTableCounts {

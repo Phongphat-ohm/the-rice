@@ -31,7 +31,12 @@ import {
   isTauriRuntime,
   useCapabilities,
 } from "./lib/api";
-import { canAccessTab, getFirstAllowedTab, hasAnyPermission } from "./lib/permissions";
+import {
+  canAccessTab,
+  getFirstAllowedTab,
+  hasAnyPermission,
+  hasPermission,
+} from "./lib/permissions";
 import { swal } from "./lib/swal";
 import type { AppSettings, SessionUser, SyncStatus, WeighTicket } from "./types/models";
 import { TitleBar } from "./components/TitleBar";
@@ -187,6 +192,22 @@ export function App() {
   }, [caps.isDesktop]);
 
   // Subscribe to background sync worker events (Desktop Tauri) or SSE stream (Web)
+  const refreshCurrentUser = async () => {
+    try {
+      const fresh = await api.getCurrentUser();
+      if (!fresh) {
+        setUser(null);
+        setPdfModal(null);
+        void swal.toastError("เซสชันหมดอายุหรือบัญชีถูกระงับการใช้งาน กรุณาเข้าสู่ระบบใหม่");
+        return;
+      }
+      setUser(fresh);
+      setActiveTab((prev) => (canAccessTab(fresh, prev, caps) ? prev : getFirstAllowedTab(fresh, caps)));
+    } catch {
+      // Ignore transient network errors during background refresh
+    }
+  };
+
   useEffect(() => {
     if (!user || !isInitialized) return;
     let active = true;
@@ -202,6 +223,7 @@ export function App() {
         setPaymentRefresh((n) => n + 1);
         setSyncRefreshTick((n) => n + 1);
         window.dispatchEvent(new CustomEvent("therice:sync-updated"));
+        void refreshCurrentUser();
       });
       return () => {
         active = false;
@@ -230,6 +252,10 @@ export function App() {
         setPaymentRefresh((n) => n + 1);
         setSyncRefreshTick((n) => n + 1);
         window.dispatchEvent(new CustomEvent("therice:sync-updated", { detail: ev.payload }));
+        const tables = ev.payload?.tables ?? [];
+        if (tables.length === 0 || tables.includes("users") || tables.includes("roles")) {
+          void refreshCurrentUser();
+        }
       })
         .then((u) => unlisteners.push(u))
         .catch(() => {});
@@ -330,7 +356,7 @@ export function App() {
 
   const handleUserUpdated = (u: SessionUser) => {
     setUser(u);
-    setActiveTab((prev) => (canAccessTab(u, prev) ? prev : getFirstAllowedTab(u)));
+    setActiveTab((prev) => (canAccessTab(u, prev, caps) ? prev : getFirstAllowedTab(u, caps)));
   };
 
   const handleLogout = async () => {
@@ -778,16 +804,17 @@ export function App() {
             </div>
           )}
 
-          {activeTab === "dashboard" && canAccessTab(user, "dashboard") && (
+          {activeTab === "dashboard" && canAccessTab(user, "dashboard", caps) && (
             <DashboardPage
               key={`dash-${syncRefreshTick}`}
+              user={user}
               onNavigate={(tab) => {
-                if (canAccessTab(user, tab)) setActiveTab(tab);
+                if (canAccessTab(user, tab, caps)) setActiveTab(tab);
               }}
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "buy" && canAccessTab(user, "buy") && (
+          {activeTab === "buy" && canAccessTab(user, "buy", caps) && (
             <TradePage
               transactionType="buy"
               user={user}
@@ -795,7 +822,7 @@ export function App() {
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "sell" && canAccessTab(user, "sell") && (
+          {activeTab === "sell" && canAccessTab(user, "sell", caps) && (
             <TradePage
               transactionType="sell"
               user={user}
@@ -803,31 +830,31 @@ export function App() {
               onOpenPdf={(t) => setPdfModal({ ticket: t, justPaid: false })}
             />
           )}
-          {activeTab === "payments" && canAccessTab(user, "payments") && (
+          {activeTab === "payments" && canAccessTab(user, "payments", caps) && (
             <PaymentsPage
               user={user}
               refreshSignal={paymentRefresh}
               onOpenPdf={(t, justPaid = false) => setPdfModal({ ticket: t, justPaid })}
             />
           )}
-          {activeTab === "milling" && canAccessTab(user, "milling") && (
+          {activeTab === "milling" && canAccessTab(user, "milling", caps) && (
             <Suspense fallback={<PageLoader label="กำลังโหลดระบบโรงสี..." />}>
               <MillingPage user={user} settings={settings} />
             </Suspense>
           )}
-          {activeTab === "warehouse" && canAccessTab(user, "warehouse") && (
+          {activeTab === "warehouse" && canAccessTab(user, "warehouse", caps) && (
             <Suspense fallback={<PageLoader label="กำลังโหลดข้อมูลคลังสินค้าและกราฟ..." />}>
               <WarehousePage user={user} />
             </Suspense>
           )}
-          {activeTab === "reports" && canAccessTab(user, "reports") && (
+          {activeTab === "reports" && canAccessTab(user, "reports", caps) && (
             <Suspense fallback={<PageLoader label="กำลังโหลดรายงานและกราฟ..." />}>
               <ReportsPage user={user} />
             </Suspense>
           )}
-          {activeTab === "products" && canAccessTab(user, "products") && <ProductsPage user={user} />}
-          {activeTab === "companies" && canAccessTab(user, "companies") && <CompaniesPage user={user} />}
-          {activeTab === "access" && canAccessTab(user, "access") && (
+          {activeTab === "products" && canAccessTab(user, "products", caps) && <ProductsPage user={user} />}
+          {activeTab === "companies" && canAccessTab(user, "companies", caps) && <CompaniesPage user={user} />}
+          {activeTab === "access" && canAccessTab(user, "access", caps) && (
             <AccessControlPage user={user} onUserUpdated={handleUserUpdated} />
           )}
           {activeTab === "settings" && (
@@ -839,6 +866,7 @@ export function App() {
               onSyncStatusChange={setSyncStatus}
               onSettingsUpdated={setSettings}
               onUserUpdated={handleUserUpdated}
+              onSessionRefresh={refreshCurrentUser}
               onFactoryReset={handleFactoryReset}
             />
           )}
@@ -849,7 +877,8 @@ export function App() {
         <SyncStatusBar
           status={syncStatus}
           syncingNow={syncingNow}
-          canManageSync={hasAnyPermission(user, ["settings.general", "settings.audit"])}
+          canManageSync={hasPermission(user, "settings.general")}
+          canViewConflicts={hasAnyPermission(user, ["settings.general", "settings.audit"])}
           onSyncNow={() => void handleSyncNow()}
           onOpenSyncSettings={handleOpenSyncSettings}
         />

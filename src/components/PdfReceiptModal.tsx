@@ -173,6 +173,14 @@ export function PdfReceiptModal({
   ]);
 
   const handleQuickPay = async () => {
+    if (
+      !caps.canWritePayments ||
+      ticket.status !== "completed" ||
+      ticket.payment_status !== "unpaid" ||
+      !hasPermission(user, "payments.pay")
+    ) {
+      return;
+    }
     setPaying(true);
     try {
       const updated = await api.markTicketPaid({

@@ -56,7 +56,7 @@
 - **จัดการบริการ (Start / Stop / Restart / Down)**: เริ่ม, หยุด, รีสตาร์ท หรือปิด Container (ไม่ลบ Volume ฐานข้อมูล)
 - **สำรองและกู้คืนฐานข้อมูล (Backup / Restore DB)**: สำรอง `.sql` และกู้คืนได้ทั้งไฟล์ `.sql` และ `.sql.gz` จาก Auto Daily Backup
 - **สร้างข้อมูลโรงสีแรก (Bootstrap First Mill)**: เรียกซ้ำได้กรณีข้ามขั้นตอนในครั้งแรก
-- **อัปเดตและ Build Container ใหม่ (Update & Rebuild)**: ดึง Image ล่าสุดจาก GHCR (`pull && up -d`) หรือ Build ใหม่ตามโหมดที่เลือก
+- **อัปเดตและ Build Container ใหม่ (Update & Rebuild)**: ดึง Image ล่าสุดจาก GHCR (`pull && up -d --force-recreate`) หรือเลือก Build ใหม่แบบใช้ Cache (`up -d --build --force-recreate`) / Clean Build (`build --no-cache && up -d --force-recreate`) เพื่อบังคับอัปเดตทั้ง `api` และ `web` ทันที
 
 ### โครงสร้างไฟล์ Docker ที่เกี่ยวข้อง
 
@@ -68,7 +68,7 @@
 ├── deploy/
 │   ├── docker-compose.http.yml      # Overlay เปิดพอร์ต HTTP (${HOST_PORT}:80)
 │   ├── docker-compose.local-db.yml  # Overlay ให้ api รอ postgres healthy ก่อนเริ่ม
-│   ├── nginx/default.conf           # Nginx SPA + /api/* + SSE proxy (buffering off)
+│   ├── nginx/default.conf           # Nginx SPA (no-cache index.html) + /api/* + SSE proxy (buffering off)
 │   ├── caddy/Caddyfile.template     # เทมเพลต Caddy Auto-HTTPS
 │   └── backups/                     # ไฟล์สำรอง .sql (gitignored)
 └── scripts/
@@ -95,7 +95,7 @@
 ### 2. Deploy Web View (`dist-web/`) บน Cloudflare Pages / Vercel
 - ตั้งค่า Build Command: `pnpm build:web`
 - Output Directory: `dist-web`
-- Build Environment Variable: `VITE_API_BASE_URL=https://api.yourmill.com`
+- Build Environment Variable: `VITE_API_BASE_URL=https://api.yourmill.com` *(Web View ล็อก URL เซิร์ฟเวอร์ไว้ที่ค่าตอน build เท่านั้น ไม่อนุญาตให้ผู้ใช้แก้ URL เซิร์ฟเวอร์จากหน้าล็อกอิน)*
 - ไฟล์ `public/_headers` (Security Headers / CSP) และ `public/_redirects` (SPA fallback) จะถูกคัดลอกเข้า `dist-web/` อัตโนมัติ
 
 ---
@@ -138,3 +138,5 @@ pnpm dev:web
    - ตรวจสอบ Windows Defender Firewall / `ufw` ให้เปิดพอร์ตขาเข้าตามค่า `HOST_PORT` (เช่น `8080` หรือ `7849`) หรือพอร์ต `80`/`443` สำหรับโหมด Caddy HTTPS
 4. **Real-Time Sync (SSE) ไม่เด้งอัตโนมัติเมื่อต่อหลัง Proxy ภายนอก**
    - ตรวจสอบว่า Proxy ภายนอกปิด `proxy_buffering` สำหรับเส้นทาง `/api/v1/sync/stream` และตั้ง read timeout อย่างน้อย 3600 วินาที (Nginx และ Caddy ใน `deploy/` ตั้งค่านี้ไว้ให้เรียบร้อยแล้ว)
+5. **อัปเดตและ Rebuild แล้วหน้าเว็บยังแสดงเวอร์ชันเก่า**
+   - `deploy/nginx/default.conf` ปิดแคชสำหรับ `/index.html` (`Cache-Control: no-cache, no-store, must-revalidate`) และเมนู **Update & Rebuild** ใน `pnpm host` ใช้ `--force-recreate` (พร้อมตัวเลือก `--no-cache`) เพื่อให้เบราว์เซอร์เห็นเวอร์ชันใหม่ทันที หากเคยเปิดเว็บก่อนอัปเดต Nginx ให้กด `Ctrl + Shift + R` ครั้งเดียวเพื่อล้างแคชเก่า

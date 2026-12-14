@@ -12,7 +12,7 @@ import {
   Search,
   AlertCircle,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, getCapabilities } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { formatThaiDateTime, formatWeight, todayIsoDate } from "../lib/format";
 import { millingStatusLabel } from "../lib/milling";
@@ -37,6 +37,11 @@ interface Props {
 }
 
 export function MillingPage({ user, settings }: Props) {
+  const caps = getCapabilities();
+  const canCreate = caps.canWriteMilling && hasPermission(user, "milling.create");
+  const canEdit = caps.canWriteMilling && hasPermission(user, "milling.edit");
+  const canExport = caps.canExportFiles && hasPermission(user, "reports.export");
+
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [batches, setBatches] = useState<MillingBatch[]>([]);
@@ -115,6 +120,7 @@ export function MillingPage({ user, settings }: Props) {
   }, [batches]);
 
   const handleExport = async (format: "xlsx" | "csv") => {
+    if (!canExport) return;
     if (batches.length === 0) {
       void swal.toastInfo("ไม่มีรายการสีข้าวสำหรับส่งออก");
       return;
@@ -181,7 +187,7 @@ export function MillingPage({ user, settings }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {hasPermission(user, "reports.export") && (
+          {canExport && (
             <>
               <button
                 type="button"
@@ -211,7 +217,7 @@ export function MillingPage({ user, settings }: Props) {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             รีเฟรช
           </button>
-          {hasPermission(user, "milling.create") && (
+          {canCreate && (
             <button
               type="button"
               onClick={() => setShowStartModal(true)}
@@ -368,17 +374,25 @@ export function MillingPage({ user, settings }: Props) {
                 ? "ไม่มีรอบการสีที่กำลังดำเนินการอยู่"
                 : "ไม่พบประวัติการสีข้าวตามเงื่อนไขที่เลือก"}
             </div>
-            <p className="text-xs text-stone-500">
-              กดปุ่ม "เปิดรอบสีใหม่" เพื่อเบิกข้าวเปลือกจากคลังเข้าสู่โรงสี
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowStartModal(true)}
-              className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              เปิดรอบสีใหม่
-            </button>
+            {canCreate ? (
+              <>
+                <p className="text-xs text-stone-500">
+                  กดปุ่ม "เปิดรอบสีใหม่" เพื่อเบิกข้าวเปลือกจากคลังเข้าสู่โรงสี
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowStartModal(true)}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  เปิดรอบสีใหม่
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-stone-500">
+                ยังไม่มีข้อมูลรอบการสีข้าวในขณะนี้
+              </p>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -493,7 +507,7 @@ export function MillingPage({ user, settings }: Props) {
 
                     <td className="px-3 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {b.status === "in_progress" && hasPermission(user, "milling.create") && (
+                        {b.status === "in_progress" && canCreate && (
                           <button
                             type="button"
                             onClick={() => setCompleteTarget(b)}
@@ -503,7 +517,7 @@ export function MillingPage({ user, settings }: Props) {
                             บันทึกผลสี
                           </button>
                         )}
-                        {b.status !== "voided" && hasPermission(user, "milling.edit") && (
+                        {b.status !== "voided" && canEdit && (
                           <button
                             type="button"
                             onClick={() => setEditTarget(b)}
@@ -533,7 +547,7 @@ export function MillingPage({ user, settings }: Props) {
 
       {/* Modals */}
       <MillingStartModal
-        open={showStartModal}
+        open={canCreate && showStartModal}
         onClose={() => setShowStartModal(false)}
         warehouses={warehouses}
         products={products}
@@ -547,7 +561,7 @@ export function MillingPage({ user, settings }: Props) {
       />
 
       <MillingCompleteModal
-        batch={completeTarget}
+        batch={canCreate ? completeTarget : null}
         onClose={() => setCompleteTarget(null)}
         products={products}
         warehouses={warehouses}
@@ -562,11 +576,13 @@ export function MillingPage({ user, settings }: Props) {
         settings={settings}
         user={user}
         onClose={() => setDetailTarget(null)}
-        onEdit={(b) => setEditTarget(b)}
+        onEdit={(b) => {
+          if (canEdit) setEditTarget(b);
+        }}
         onVoided={() => void loadData()}
       />
 
-      {editTarget && (
+      {canEdit && editTarget && (
         <MillingEditModal
           key={editTarget.id}
           batch={editTarget}

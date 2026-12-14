@@ -314,6 +314,7 @@ pub async fn mark_ticket_paid(
     Json(req): Json<CloudMarkPaidRequest>,
 ) -> ServerResult<Json<CloudWeighTicket>> {
     auth.require_permission("payments.pay")?;
+    auth.ensure_web_write_allowed(state.config.web_write_enabled)?;
     validate_payment_method(req.payment_method.trim())?;
 
     let mut tx = state.pool.begin().await?;
